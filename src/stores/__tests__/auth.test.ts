@@ -18,6 +18,30 @@ describe('authStore', () => {
     vi.unstubAllGlobals();
   });
 
+  it('requires a Docker server session and never saves the login secret', async () => {
+    vi.stubEnv('MODE', 'docker');
+    safeStorage.setItem('torrenta_password', 'old');
+    safeStorage.setItem('torrenta_auth_password', 'old');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ username: 'alex', expiresAt: Date.now() + SESSION_DURATION_MS, qbCredentials: true }),
+    }));
+    const auth = useAuthStore();
+    vi.spyOn(useTorrentStore(), 'bootClient').mockResolvedValue(true);
+    try {
+      expect(auth.needsDirectLogin).toBe(true);
+      expect(auth.supportsGatewayLoginPreference).toBe(false);
+      expect(await auth.login('alex', 'secret')).toEqual({ success: true });
+      expect(auth.isAuthenticated).toBe(true);
+      expect(useAppStore().password).toBe('');
+      expect(safeStorage.getItem('torrenta_password')).toBe('');
+      expect(safeStorage.getItem('torrenta_auth_password')).toBe('');
+      expect(auth.getSecurityData()).not.toHaveProperty('authPassword');
+    } finally {
+      auth.stopTicker();
+    }
+  });
+
   it('uses the independent server session and keeps the fallback password out of downloader config', async () => {
     vi.stubEnv('MODE', 'fpk-direct');
     safeStorage.setJSON('torrenta_auth_session', { username: 'admin', loginTime: Date.now() });
@@ -60,7 +84,7 @@ describe('authStore', () => {
     }
   });
 
-  it('skips the extra password only in the fnOS desktop and restores saved downloader credentials', async () => {
+  it('skips the extra password only in the fnOS desktop and ignores legacy plaintext credentials', async () => {
     vi.stubEnv('MODE', 'fpk-gateway');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
@@ -77,8 +101,8 @@ describe('authStore', () => {
       await appStore.loadServerSettings();
       expect(authStore.lockReason).toBe('none');
       expect(authStore.getSecurityData().skipGatewayPassword).toBe(true);
-      expect(appStore.username).toBe('admin');
-      expect(appStore.password).toBe('saved-password');
+      expect(appStore.password).toBe('');
+      expect(authStore.getSecurityData()).not.toHaveProperty('authPassword');
 
       authStore.updateAuthConfig({ enabled: true, username: 'admin', skipGatewayPassword: false });
       authStore.logout();
@@ -275,7 +299,6 @@ describe('authStore', () => {
     authStore.hydrateSecurityData({
       authEnabled: true,
       authUsername: 'superadmin',
-      authPassword: 'remotepassword',
     });
 
     expect(authStore.authEnabled).toBe(true);

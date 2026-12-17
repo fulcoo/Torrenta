@@ -3,7 +3,7 @@ import { ref, shallowRef, computed } from 'vue';
 import type { UnifiedTorrent, GlobalState, TorrentProperties, TorrentTracker } from '@/models/torrent';
 import type { AddTorrentOptions } from '@/services/adapters/interface';
 import { DownloaderFactory } from '@/services/adapters/factory';
-import { appApiPath } from '@/services/api';
+import { requestServerLogin, usesDockerLogin } from '@/services/api';
 import { useAppStore } from './app';
 import { useAuthStore } from './auth';
 import { safeStorage } from '@/utils/storage';
@@ -364,28 +364,11 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       }
 
       try {
-        // Check for autologin credentials served by the Nginx proxy
-        try {
-          const res = await window.fetch(appApiPath('torrenta-autologin'));
-          if (res.ok) {
-            const data = await res.json();
-            if (data && data.username && data.password) {
-              // Update config if username or password has changed
-              if (appStore.username !== data.username || appStore.password !== data.password) {
-                appStore.saveConfig('', data.username, data.password, 'qbittorrent');
-              }
-            }
-          }
-        } catch (e) {
-          // Safe to ignore, endpoint might not exist (e.g. in Alternative WebUI mode)
-        }
-
+        const serverLogin = await requestServerLogin();
         driver = DownloaderFactory.create(appStore.driverType);
-        const success = await driver.connect(
-          appStore.url,
-          appStore.username,
-          appStore.password
-        );
+        const success = serverLogin || usesDockerLogin()
+          ? await driver.connect('')
+          : await driver.connect(appStore.url, appStore.username, appStore.password);
         if (success) {
           isConnected.value = true;
           isPollingActive.value = true;
@@ -553,11 +536,9 @@ export const useTorrentStore = defineStore('torrentStore', () => {
           // If marked disconnected, attempt proactive reconnect with saved credentials
           if (!isConnected.value) {
             try {
-              const reconnected = await driver.connect(
-                appStore.url,
-                appStore.username,
-                appStore.password
-              );
+              const reconnected = usesDockerLogin() || await requestServerLogin()
+                ? await driver.connect('')
+                : await driver.connect(appStore.url, appStore.username, appStore.password);
               if (reconnected) {
                 isConnected.value = true;
                 consecutiveFailures = 0;
@@ -1336,7 +1317,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       return defaultTrackers;
     }
 
-    if (!driver) return [];
+    if (!driver) throw new Error('Downloader is not connected');
     return await driver.getTorrentTrackers(id);
   }
 
@@ -1364,6 +1345,8 @@ export const useTorrentStore = defineStore('torrentStore', () => {
     return driver.getTorrentTrackerDetails(id);
   }
 
+  const trackerRollbackFailed = ref(false);
+
   async function saveTorrentTrackers(
     ids: string[],
     trackers: { url: string; tier: number }[],
@@ -1371,28 +1354,48 @@ export const useTorrentStore = defineStore('torrentStore', () => {
   ): Promise<boolean> {
     if (ids.length === 0) return true;
     
+    trackerRollbackFailed.value = false;
     // For multiple torrents, safety policy selection is mandatory
     if (ids.length > 1 && !policy) {
       console.error('Safety policy is mandatory for batch tracker editing');
       return false;
     }
 
+    const format = (items: typeof trackers) => {
+      const tiers = new Map<number, string[]>();
+      for (const { tier, url } of items) {
+        if (!tiers.has(tier)) tiers.set(tier, []);
+        tiers.get(tier)!.push(url);
+      }
+      return [...tiers.entries()].sort(([a], [b]) => a - b)
+        .map(([, urls]) => urls.join('\n')).join('\n\n');
+    };
+
+    const uniqueTrackers = (current: typeof trackers) => {
+      const seen = new Set(policy === 'append' ? current.map(t => t.url) : []);
+      return trackers.filter(({ url }) => {
+        if (seen.has(url)) return false;
+        seen.add(url);
+        return true;
+      });
+    };
+
     if (appStore.simulationMode) {
-      ids.forEach((id) => {
-        const current = simulatedTrackersMap.value[id] || [];
+      for (const id of ids) {
+        const current = policy === 'append' ? await getTorrentTrackers(id) : [];
         
-        if (ids.length > 1 && policy === 'append') {
+        if (policy === 'append') {
           // Safe Append: keep original, append target trackers shifted by max current tier + 1
           const maxTier = current.length > 0 ? Math.max(...current.map(t => t.tier), 0) : -1;
           const nextTierBase = maxTier + 1;
-          const appended = trackers.map(t => ({
+          const appended = uniqueTrackers(current).map(t => ({
             url: t.url,
             tier: nextTierBase + t.tier
           }));
           simulatedTrackersMap.value[id] = [...current, ...appended];
         } else {
           // Single task or Overwrite: replace completely
-          simulatedTrackersMap.value[id] = trackers.map(t => ({ ...t }));
+          simulatedTrackersMap.value[id] = uniqueTrackers(current).map(t => ({ ...t }));
         }
 
         // Update main tracker url shown in torrent list
@@ -1401,7 +1404,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
           const list = simulatedTrackersMap.value[id] || [];
           torrent.tracker = list[0]?.url || '';
         }
-      });
+      }
 
       torrents.value = [...simulatedTorrents.value];
       saveSimulatedTrackers();
@@ -1414,70 +1417,29 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       for (const hash of ids) {
         const current = await driver.getTorrentTrackers(hash);
         
-        let target: { url: string; tier: number }[] = [];
-        if (ids.length > 1 && policy === 'append') {
-          const maxTier = current.length > 0 ? Math.max(...current.map(t => t.tier), 0) : -1;
-          const nextTierBase = maxTier + 1;
-          target = [
-            ...current,
-            ...trackers.map(t => ({
-              url: t.url,
-              tier: nextTierBase + t.tier
-            }))
-          ];
-        } else {
-          target = trackers;
+        const target = uniqueTrackers(current);
+        const formatted = format(target);
+        if (policy === 'append') {
+          if (formatted && !await driver.addTorrentTrackers(hash, formatted)) return false;
+          continue;
         }
 
-        // 1. Remove all current external trackers to start fresh
-        const allCurrentUrls = current.map(t => t.url);
-        if (allCurrentUrls.length > 0) {
-          await driver.removeTorrentTrackers(hash, allCurrentUrls);
+        const original = format(current);
+        if (formatted === original) continue;
+        if (current.length && !await driver.removeTorrentTrackers(hash, current.map(t => t.url))) {
+          return false;
         }
-
-        // 2. Format target trackers into qBittorrent format where blank lines represent tier separators
-        // Sort target by tier to ensure they are added in order
-        const sortedTarget = [...target].sort((a, b) => a.tier - b.tier);
-        
-        // Compress tier gaps to ensure no empty tiers (which would cause double empty lines)
-        const uniqueTiers = Array.from(new Set(sortedTarget.map(t => t.tier))).sort((a, b) => a - b);
-        const tierMap = new Map(uniqueTiers.map((t, idx) => [t, idx]));
-        const compressedTarget = sortedTarget.map(t => ({
-          url: t.url,
-          tier: tierMap.get(t.tier) ?? 0
-        }));
-
-        // Group by tier
-        const maxTier = compressedTarget.length > 0 ? Math.max(...compressedTarget.map(t => t.tier), 0) : 0;
-        const linesByTier: string[][] = Array.from({ length: maxTier + 1 }, () => []);
-        compressedTarget.forEach(t => {
-          if (t.tier >= 0 && t.tier <= maxTier) {
-            linesByTier[t.tier].push(t.url);
-          }
-        });
-        
-        // Join with blank lines representing tier separation
-        const formattedUrls = linesByTier.map(tierList => tierList.join('\n')).join('\n\n');
-
-        // 3. Add all trackers at once with their correct tier separators with rollback defense
-        if (formattedUrls.trim()) {
-          try {
-            const addSuccess = await driver.addTorrentTrackers(hash, formattedUrls);
-            if (!addSuccess) {
-              throw new Error('Failed to add new trackers to qBittorrent');
-            }
-          } catch (addErr) {
-            console.error(`Failed to add new trackers to ${hash}, attempting rollback to restore original trackers:`, addErr);
-            if (allCurrentUrls.length > 0) {
-              try {
-                await driver.addTorrentTrackers(hash, allCurrentUrls.join('\n'));
-              } catch (rollbackErr) {
-                console.error(`Rollback recovery failed for torrent ${hash}:`, rollbackErr);
-              }
-            }
-            throw addErr;
-          }
+        if (!formatted) continue;
+        try {
+          if (await driver.addTorrentTrackers(hash, formatted)) continue;
+        } catch {
+          // Restore the original tiers even when the adapter rejects the request.
         }
+        if (original) {
+          trackerRollbackFailed.value = !await driver.addTorrentTrackers(hash, original).catch(() => false);
+          if (trackerRollbackFailed.value) console.error('Tracker rollback failed for torrent', hash);
+        }
+        return false;
       }
 
       triggerSyncLoop();
@@ -1536,6 +1498,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
     getTorrentTrackers,
     getTorrentTrackerDetails,
     saveTorrentTrackers,
+    trackerRollbackFailed,
     downloadQueue,
   };
 });

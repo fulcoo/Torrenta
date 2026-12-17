@@ -227,7 +227,7 @@
           type="button" 
           @click="confirmSave" 
           class="btn btn-primary btn-sm rounded-xl px-5 shadow-lg shadow-primary/20 font-black h-9 min-h-[36px] flex items-center gap-1.5"
-          :disabled="isSaving || isLoading || (torrentIds.length > 1 && !safetyPolicy)"
+          :disabled="isSaving || isLoading || loadFailed || (torrentIds.length > 1 && !safetyPolicy)"
         >
           <span v-if="isSaving" class="loading loading-spinner loading-xs"></span>
           {{ t('torrent.confirm') }}
@@ -265,6 +265,7 @@ const torrentStore = useTorrentStore();
 const { t } = useI18n();
 
 const isLoading = ref(false);
+const loadFailed = ref(false);
 const isSaving = ref(false);
 const viewMode = ref<'visual' | 'raw'>('visual');
 let tempIdCounter = 0;
@@ -369,6 +370,7 @@ watch(() => props.open, async (isOpen) => {
   if (isOpen) {
     // Reset state
     isLoading.value = true;
+    loadFailed.value = false;
     isSaving.value = false;
     viewMode.value = 'visual';
     safetyPolicy.value = '';
@@ -427,6 +429,7 @@ watch(() => props.open, async (isOpen) => {
       }
     } catch (err) {
       console.error('Failed to initialize trackers modal:', err);
+      loadFailed.value = true;
       errorMessage.value = t('torrent.trackerLoadError');
     } finally {
       isLoading.value = false;
@@ -524,7 +527,7 @@ async function confirmSave() {
       emit('saved', { success: true });
       closeModal();
     } else {
-      errorMessage.value = t('torrent.saveFailed');
+      errorMessage.value = t(torrentStore.trackerRollbackFailed ? 'torrent.rollbackFailed' : 'torrent.saveFailed');
       emit('saved', { success: false });
     }
   } catch (err) {

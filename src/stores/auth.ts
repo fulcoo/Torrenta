@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { safeStorage } from '@/utils/storage';
-import { appApiPath, usesDirectLogin, usesFnOSGateway } from '@/services/api';
+import { appApiPath, usesDockerLogin, usesDirectLogin, usesFnOSGateway } from '@/services/api';
 import { useAppStore } from './app';
 import { useTorrentStore } from './torrent';
 
@@ -15,16 +15,16 @@ export interface AuthSession {
 export interface SecurityConfig {
   authEnabled: boolean;
   authUsername: string;
-  authPassword?: string;
   skipGatewayPassword?: boolean;
 }
 
 export const useAuthStore = defineStore('authStore', () => {
   const appStore = useAppStore();
   const torrentStore = useTorrentStore();
+  const dockerLogin = usesDockerLogin();
   const directLogin = usesDirectLogin();
   const fnosGateway = usesFnOSGateway();
-  const supportsGatewayLoginPreference = fnosGateway || directLogin;
+  const supportsGatewayLoginPreference = fnosGateway || (directLogin && !dockerLogin);
   const directSessionReady = ref(!directLogin);
 
   const authEnabled = ref(safeStorage.getItem('torrenta_auth_enabled') === 'true');
@@ -136,6 +136,7 @@ export const useAuthStore = defineStore('authStore', () => {
 
   function setDirectSession(data: { username: string; expiresAt: number }) {
     now.value = Date.now();
+    if (dockerLogin) appStore.username = data.username;
     session.value = { username: data.username, loginTime: data.expiresAt - SESSION_DURATION_MS };
   }
 
@@ -167,7 +168,7 @@ export const useAuthStore = defineStore('authStore', () => {
       if (!response.ok) {
         return { success: false, error: data.error || 'invalidCredentials' };
       }
-      if (data.qbCredentials) {
+      if (data.qbCredentials && !dockerLogin) {
         appStore.saveConfig('', username, password, 'qbittorrent');
       }
       await appStore.loadServerSettings();
@@ -283,7 +284,6 @@ export const useAuthStore = defineStore('authStore', () => {
     return {
       authEnabled: authEnabled.value,
       authUsername: effectiveUsername.value,
-      authPassword: effectivePassword.value,
       ...(supportsGatewayLoginPreference ? { skipGatewayPassword: skipGatewayPassword.value } : {}),
     };
   }
@@ -301,9 +301,6 @@ export const useAuthStore = defineStore('authStore', () => {
     if (typeof data.authUsername === 'string' && data.authUsername) {
       safeStorage.setItem('torrenta_auth_username', data.authUsername);
     }
-    if (typeof data.authPassword === 'string') {
-      safeStorage.setItem('torrenta_auth_password', data.authPassword);
-    }
   }
 
   return {
@@ -315,6 +312,7 @@ export const useAuthStore = defineStore('authStore', () => {
     gatewayPasswordBypassed,
     requiresAppLogin,
     directLogin,
+    dockerLogin,
     directSessionReady,
     needsDirectLogin,
     restoreDirectSession,

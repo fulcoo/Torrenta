@@ -27,6 +27,8 @@ export const translations: Record<string, any> = {
     auth: {
       modalTitle: 'Torrenta 访问认证',
       modalSubtitle: '当前系统已开启账号登录保护，请输入凭据后继续',
+      dockerSubtitle: '使用 qBittorrent 账号登录 Torrenta',
+      dockerPasswordRequired: 'qBittorrent 已对容器免密。请使用容器配置的 QBITTORRENT_USER 和 QBITTORRENT_PASS 登录，或关闭免密后重试。',
       directSubtitle: '使用 qBittorrent 账号，或使用 admin 和应用中心里设置的独立密码',
       directPasswordRequired: 'qBittorrent 已对本机免密，请使用 admin 和应用中心里设置的独立密码',
       directBackendUnavailable: '暂时无法连接 Torrenta 或 qBittorrent，请稍后重试',
@@ -266,6 +268,7 @@ export const translations: Record<string, any> = {
       tier: '层级',
       saveSuccess: '保存 Tracker 成功',
       saveFailed: '保存 Tracker 失败',
+      rollbackFailed: '保存失败，原有 Tracker 也未能恢复。请检查该任务并手动恢复 Tracker。',
       loading: '正在载入 Tracker 数据...',
       noTrackers: '暂无 Tracker，点击下方按钮添加',
       trackerUrl: 'Tracker 链接',
@@ -626,6 +629,8 @@ export const translations: Record<string, any> = {
     auth: {
       modalTitle: 'Torrenta Authentication',
       modalSubtitle: 'Access protection is enabled. Please enter your credentials to proceed',
+      dockerSubtitle: 'Sign in with your qBittorrent credentials',
+      dockerPasswordRequired: 'qBittorrent bypasses authentication for the container. Use the configured QBITTORRENT_USER and QBITTORRENT_PASS or disable the bypass.',
       directSubtitle: 'Sign in with your qBittorrent credentials or with admin and the password set in App Center',
       directPasswordRequired: 'qBittorrent bypasses authentication on this connection. Use admin and the independent password set in App Center.',
       directBackendUnavailable: 'Could not reach Torrenta or qBittorrent. Try again shortly.',
@@ -865,6 +870,7 @@ export const translations: Record<string, any> = {
       tier: 'Tier',
       saveSuccess: 'Trackers saved successfully',
       saveFailed: 'Failed to save trackers',
+      rollbackFailed: 'Saving failed and the original trackers could not be restored. Check the torrent and restore its trackers manually.',
       loading: 'Loading trackers...',
       noTrackers: 'No trackers, click below to add one',
       trackerUrl: 'Tracker URL',

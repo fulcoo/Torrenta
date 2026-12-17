@@ -12,8 +12,8 @@ services:
     # Configuration options for Torrenta:
     # QBITTORRENT_URL: The address Torrenta's container uses to contact qBittorrent in the background
     # QBITTORRENT_HOST: The hostname:port qBittorrent expects in the Host header (usually localhost:<port> or 127.0.0.1:<port>)
-    # QBITTORRENT_USER: (Optional) Your qBittorrent WebUI login username for automatic login
-    # QBITTORRENT_PASS: (Optional) Your qBittorrent WebUI login password for automatic login
+    # QBITTORRENT_USER: (Optional) Your qBittorrent WebUI login username for session authentication when qBittorrent bypasses login
+    # QBITTORRENT_PASS: (Optional) Your qBittorrent WebUI login password for session authentication when qBittorrent bypasses login
     # DATA_DIR: Directory where user settings (categories, save paths, themes, etc.) are persisted
     environment:
       QBITTORRENT_URL: "http://host.docker.internal:8081"

@@ -3,8 +3,12 @@ import { safeStorage } from '@/utils/storage';
 
 export const DIRECT_SESSION_EXPIRED = 'torrenta-direct-session-expired';
 
+export function usesDockerLogin(): boolean {
+  return import.meta.env.MODE === 'docker';
+}
+
 export function usesDirectLogin(): boolean {
-  return import.meta.env.MODE === 'fpk-direct';
+  return usesDockerLogin() || import.meta.env.MODE === 'fpk-direct';
 }
 
 export function usesFnOSGateway(): boolean {
@@ -50,6 +54,7 @@ export function resolveBaseUrl(configuredUrl?: string): string {
 }
 
 function getConfiguredApiBase(): string {
+  if (usesDockerLogin()) return appApiPath('v2');
   const storedConfig = safeStorage.getJSON<{ url?: string } | null>('torrenta_app_config', null);
   const url = typeof storedConfig?.url === 'string' ? storedConfig.url : undefined;
   const configuredUrl = url?.toLowerCase() || '';
@@ -69,6 +74,16 @@ api.interceptors.request.use((config) => {
   return Promise.reject(error);
 });
 
+export async function requestServerLogin(): Promise<boolean> {
+  if (usesDockerLogin() || (!usesFnOSGateway() && !usesDirectLogin())) return false;
+  try {
+    const response = await fetch(appApiPath('torrenta-autologin'), { method: 'POST' });
+    return response.status === 204;
+  } catch {
+    return false;
+  }
+}
+
 // Mutex lock for silent re-authentication to prevent multiple concurrent login requests
 let isReauthenticating = false;
 let reauthPromise: Promise<boolean> | null = null;
@@ -80,28 +95,11 @@ export async function silentReauth(): Promise<boolean> {
   isReauthenticating = true;
   reauthPromise = (async () => {
     try {
-      let finalUser = safeStorage.getItem('torrenta_username') || safeStorage.getItem('torrenta_auth_username') || '';
-      let finalPass = safeStorage.getItem('torrenta_password') || safeStorage.getItem('torrenta_auth_password') || '';
+      if (usesDockerLogin()) return false;
+      const finalUser = safeStorage.getItem('torrenta_username') || safeStorage.getItem('torrenta_auth_username') || '';
+      const finalPass = safeStorage.getItem('torrenta_password') || safeStorage.getItem('torrenta_auth_password') || '';
 
-      // Check if backend autologin endpoint can provide credentials if none stored locally
-      if (!finalUser && !finalPass && typeof window !== 'undefined' && typeof window.fetch === 'function') {
-        try {
-          const autoRes = await window.fetch(appApiPath('torrenta-autologin'));
-          if (autoRes.ok) {
-            const autoData = await autoRes.json();
-            if (autoData?.username || autoData?.password) {
-              finalUser = autoData.username || '';
-              finalPass = autoData.password || '';
-            }
-          }
-        } catch {
-          // Ignore autologin fetch failures
-        }
-      }
-
-      if (!finalUser && !finalPass) {
-        return false;
-      }
+      if (!finalPass) return requestServerLogin();
 
       const params = new URLSearchParams();
       if (finalUser) params.append('username', finalUser);
@@ -141,7 +139,8 @@ api.interceptors.response.use(
     const status = error.response?.status;
     const url = originalRequest.url || '';
 
-    if (usesDirectLogin() && status === 401 && error.response?.data?.error === 'authRequired') {
+    if ((usesDockerLogin() && (status === 401 || status === 403)) ||
+        (usesDirectLogin() && status === 401 && error.response?.data?.error === 'authRequired')) {
       window.dispatchEvent(new Event(DIRECT_SESSION_EXPIRED));
       return Promise.reject(error);
     }

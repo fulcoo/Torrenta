@@ -2,7 +2,7 @@ import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { safeStorage } from '@/utils/storage';
 import { useAuthStore } from '@/stores/auth';
-import { appApiPath, usesDirectLogin, usesFnOSGateway } from '@/services/api';
+import { appApiPath, usesDockerLogin, usesDirectLogin, usesFnOSGateway } from '@/services/api';
 
 export interface CategoryConfig {
   name: string;
@@ -10,6 +10,12 @@ export interface CategoryConfig {
 }
 
 export const useAppStore = defineStore('appStore', () => {
+  const dockerLogin = usesDockerLogin();
+  if (dockerLogin) {
+    safeStorage.removeItem('torrenta_password');
+    safeStorage.removeItem('torrenta_auth_password');
+    safeStorage.removeItem('torrenta_url');
+  }
   const url = ref(safeStorage.getItem('torrenta_url') || '');
   const username = ref(safeStorage.getItem('torrenta_username') || '');
   const password = ref(safeStorage.getItem('torrenta_password') || '');
@@ -75,7 +81,7 @@ export const useAppStore = defineStore('appStore', () => {
   }
 
   async function persistSettingsToServer() {
-    if (typeof fetch === 'undefined') return;
+    if (typeof fetch === 'undefined' || (dockerLogin && !useAuthStore().isAuthenticated)) return;
     try {
       const payload = {
         version: 1,
@@ -129,7 +135,7 @@ export const useAppStore = defineStore('appStore', () => {
   }
 
   async function loadServerSettings() {
-    if (typeof fetch === 'undefined') return;
+    if (typeof fetch === 'undefined' || (dockerLogin && !useAuthStore().isAuthenticated)) return;
     try {
       const res = await fetch(appApiPath('user-settings'));
       if (!res.ok) return;
@@ -142,12 +148,6 @@ export const useAppStore = defineStore('appStore', () => {
       if (data.security) {
         const authStore = useAuthStore();
         authStore.hydrateSecurityData(data.security);
-        const savedPassword = data.security.authPassword;
-        if (authStore.gatewayPasswordBypassed && !password.value && typeof savedPassword === 'string' && savedPassword) {
-          password.value = savedPassword;
-          const savedUsername = data.security.authUsername;
-          if (typeof savedUsername === 'string' && savedUsername) username.value = savedUsername;
-        }
       }
 
       // 1. Appearance
@@ -274,7 +274,7 @@ export const useAppStore = defineStore('appStore', () => {
       }
 
       // 5. Connection
-      if (data.connection) {
+      if (data.connection && !dockerLogin) {
         if (data.connection.url && !url.value) {
           url.value = data.connection.url;
           safeStorage.setItem('torrenta_url', data.connection.url);
@@ -299,6 +299,10 @@ export const useAppStore = defineStore('appStore', () => {
     newPass: string,
     newDriver: 'qbittorrent' | 'transmission' | 'aria2'
   ) {
+    if (dockerLogin) {
+      newUrl = '';
+      newPass = '';
+    }
     url.value = newUrl;
     username.value = newUser;
     password.value = newPass;

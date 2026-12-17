@@ -459,19 +459,9 @@ export class QBittorrentAdapter implements DownloaderAdapter {
   }
 
   async getTorrentTrackers(id: string): Promise<{ url: string; tier: number }[]> {
-    try {
-      const res = await api.get<any[]>(`/torrents/trackers?hash=${id}`);
-      if (!Array.isArray(res.data)) return [];
-      return res.data
-        .filter((t: any) => t.url && !t.url.startsWith('**'))
-        .map((t: any) => ({
-          url: t.url,
-          tier: typeof t.tier === 'number' ? t.tier : 0,
-        }));
-    } catch (err) {
-      console.error(`Failed to get trackers for torrent ${id}:`, err);
-      return [];
-    }
+    const trackers = await this.getTorrentTrackerDetails(id);
+    return trackers.filter(t => !t.url.startsWith('**'))
+      .map(t => ({ url: t.url, tier: typeof t.tier === 'number' ? t.tier : 0 }));
   }
 
   async getTorrentTrackerDetails(id: string): Promise<TorrentTracker[]> {

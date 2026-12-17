@@ -30,7 +30,7 @@
 *   **📊 Real-time Telemetry Graph**: An SVG-based dynamic speed chart that tracks global upload and download speed fluctuations smoothly in real-time.
 *   **⚡ High-Performance Non-blocking Polling**: Fine-tuned recursive API requests with a low memory footprint and high responsiveness, providing a much lower latency compared to default WebUIs.
 *   **📱 Outstanding Mobile Support**: Fully responsive layouts. Sidebar menus, torrent cards, setting panes, and drawers are optimized for smartphones and tablets.
-*   **🔒 Built-in Nginx Reverse Proxy**: Solves complex CORS and Browser SameSite Cookie restrictions out-of-the-box.
+*   **🔒 Built-in Python Reverse Proxy**: Solves complex CORS and Browser SameSite Cookie restrictions out-of-the-box.
 
 ---
 
@@ -41,8 +41,8 @@ Traditional alternative WebUIs often require compiling files from source, copyin
 Torrenta's Docker deployment **removes all these barriers**:
 
 1.  **Zero Build Configuration**: The multi-stage `Dockerfile` handles installation, dependency resolution, and asset compilation internally.
-2.  **No CORS / SameSite Cookie issues**: Torrenta runs Nginx internally on port `3000`. By serving the static WebUI and proxying `/api/v2` requests under the same origin, the browser sees them as one entity, meaning no CORS config or SameSite blocks are triggered.
-3.  **Automatic Header Spoofing**: Nginx automatically overrides the `Host`, `Referer`, and `Origin` headers to qBittorrent's internal address (e.g. `localhost:8081`). This bypasses qBittorrent's **Host Header Validation** and **CSRF protection** completely out-of-the-box!
+2.  **Same-origin proxy**. The Python server serves the frontend and proxies qBittorrent requests on the same port.
+3.  **Server sessions**. The proxy requires an authenticated session for both settings and downloader requests.
 
 ---
 
@@ -53,7 +53,7 @@ Torrenta's Docker deployment **removes all these barriers**:
 *   **HTTP Client**: Axios
 *   **Styling**: Tailwind CSS + DaisyUI v4
 *   **Icons**: Lucide Vue Next
-*   **Deployment**: Docker (Nginx Alpine)
+*   **Deployment**: Docker (Python Alpine)
 
 ---
 
@@ -116,6 +116,8 @@ WebUI\AuthSubnetWhitelist=127.0.0.1/32, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/1
 ---
 
 ### 🐳 Run via Docker
+
+Sign in with your qBittorrent account after upgrading. Docker sessions last 24 hours. If qBittorrent bypasses authentication for the container, disable that bypass or set both `QBITTORRENT_USER` and `QBITTORRENT_PASS` as login credentials. Startup removes legacy plaintext passwords from settings files. Rotate the password if the old service was reachable from an untrusted network.
 
 You can run Torrenta directly by pulling the official Docker image `fulcoo/torrenta:latest` from Docker Hub:
 

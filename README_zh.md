@@ -30,7 +30,7 @@
 *   **网络请求**：Axios
 *   **样式体系**：Tailwind CSS + DaisyUI v4
 *   **图标集**：Lucide Vue Next
-*   **运行环境**：Node 20+ / Docker (Nginx Alpine)
+*   **运行环境**：Node 20+ / Docker (Python Alpine)
 
 ---
 
@@ -95,6 +95,8 @@ WebUI\AuthSubnetWhitelist=127.0.0.1/32, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/1
 ---
 
 ### 🐳 使用 Docker 运行
+
+Docker 版需要使用 qBittorrent 账号登录，服务端会话有效期为 24 小时。若 qBittorrent 对容器免密，请关闭免密或同时配置 `QBITTORRENT_USER` 和 `QBITTORRENT_PASS` 作为登录凭据。升级后需重新登录。启动时服务端会从旧版配置文件中移除保存的明文密码。若旧服务曾对不受信任的网络开放，建议更换密码。
 
 目前您可以直接拉取 Docker Hub 上的官方编译镜像 **`fulcoo/torrenta:latest`** 来进行快速部署。
 

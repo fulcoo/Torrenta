@@ -375,10 +375,10 @@
           <button @click="showDuplicateModal = false" class="btn btn-ghost btn-sm rounded-xl">
             {{ t('common.cancel') }}
           </button>
-          <button @click="confirmAddWithNoMerge" class="btn btn-neutral btn-sm rounded-xl font-bold">
+          <button @click="submitAdd(false)" class="btn btn-neutral btn-sm rounded-xl font-bold">
             {{ t('settings.dontMerge') }}
           </button>
-          <button @click="confirmAddWithMerge" class="btn btn-primary btn-sm rounded-xl px-4 shadow-lg shadow-primary/25 font-bold">
+          <button @click="submitAdd(true)" class="btn btn-primary btn-sm rounded-xl px-4 shadow-lg shadow-primary/25 font-bold">
             {{ t('settings.mergeTrackers') }}
           </button>
         </div>
@@ -924,8 +924,8 @@
               </button>
               <button 
                 type="button"
-                @click="submitAdd" 
-                :disabled="isSubmitting || (addType === 'url' ? !addForm.urls.trim() : selectedFiles.length === 0)"
+                @click="submitAdd()"
+                :disabled="isSubmitting || (addType === 'url' ? !addForm.urls.trim() : pending || selectedFiles.length === 0)"
                 class="btn btn-primary btn-sm rounded-xl px-6 shadow-lg shadow-primary/20 font-bold"
               >
                 <span v-if="isSubmitting" class="loading loading-spinner loading-xs"></span>
@@ -1320,7 +1320,8 @@ import TorrentCard from '@/components/TorrentCard.vue';
 import TorrentFileTree from '@/components/TorrentFileTree.vue';
 import EditTrackerModal from '@/components/EditTrackerModal.vue';
 import TorrentTrackerInfo from '@/components/TorrentTrackerInfo.vue';
-import { parseTorrentFile, buildFileTree, parseMagnetLink, type ParsedTorrent, type FileTreeNode } from '@/utils/torrentParser';
+import { useAddQueue, splitDuplicates, submitBatch } from '@/utils/addQueue';
+import { buildFileTree, parseMagnetLink, type FileTreeNode } from '@/utils/torrentParser';
 import type { UnifiedTorrent, TorrentProperties } from '@/models/torrent';
 import { matchTorrentStatus } from '@/utils/torrentStatus';
 import {
@@ -1490,10 +1491,10 @@ watch(() => addForm.category, (newCat) => {
 const showAddModal = ref(false);
 const addType = ref<'url' | 'file'>('file');
 const isSubmitting = ref(false);
-const selectedFiles = ref<File[]>([]);
+const { entries, selectedFiles, parsedTorrents, pending, enqueue } = useAddQueue();
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
-const parsedTorrents = ref<ParsedTorrent[]>([]);
+
 const activePreviewIndex = ref(0);
 
 const activeFileTree = computed<FileTreeNode[]>(() => {
@@ -1505,24 +1506,9 @@ const activeFileTree = computed<FileTreeNode[]>(() => {
 const torrentPreviewOptions = computed(() => {
   return parsedTorrents.value.map((pt, idx) => ({
     value: idx,
-    label: pt.name,
+    label: pt?.name ?? selectedFiles.value[idx].name,
   }));
 });
-
-async function parseAndAddFile(file: File) {
-  try {
-    const buffer = await file.arrayBuffer();
-    const parsed = await parseTorrentFile(buffer);
-    parsedTorrents.value.push(parsed);
-  } catch (err) {
-    console.error('Failed to parse torrent file:', file.name, err);
-    parsedTorrents.value.push({
-      name: file.name,
-      files: [],
-      totalSize: file.size,
-    });
-  }
-}
 
 function openAddModal() {
   addForm.urls = '';
@@ -1552,8 +1538,7 @@ function openAddModal() {
   addForm.downloadPath = appStore.downloadPath || '';
   addForm.useDownloadPath = appStore.useDownloadPath;
 
-  selectedFiles.value = [];
-  parsedTorrents.value = [];
+  entries.value = [];
   activePreviewIndex.value = 0;
   addType.value = 'file';
   showAddModal.value = true;
@@ -1565,8 +1550,7 @@ function closeAddModal() {
 }
 
 function clearAddQueue() {
-  selectedFiles.value = [];
-  parsedTorrents.value = [];
+  entries.value = [];
   addForm.urls = '';
 }
 
@@ -1579,8 +1563,7 @@ function handleFileChange(e: Event) {
   if (target.files) {
     for (let i = 0; i < target.files.length; i++) {
       const file = target.files[i];
-      selectedFiles.value.push(file);
-      parseAndAddFile(file);
+      void enqueue(file);
     }
   }
 }
@@ -1590,16 +1573,14 @@ function handleFileDrop(e: DragEvent) {
     for (let i = 0; i < e.dataTransfer.files.length; i++) {
       const file = e.dataTransfer.files[i];
       if (file.name.endsWith('.torrent')) {
-        selectedFiles.value.push(file);
-        parseAndAddFile(file);
+        void enqueue(file);
       }
     }
   }
 }
 
 function removeSelectedFile(index: number) {
-  selectedFiles.value.splice(index, 1);
-  parsedTorrents.value.splice(index, 1);
+  entries.value.splice(index, 1);
   if (activePreviewIndex.value >= parsedTorrents.value.length) {
     activePreviewIndex.value = Math.max(0, parsedTorrents.value.length - 1);
   }
@@ -1607,7 +1588,6 @@ function removeSelectedFile(index: number) {
 
 const showDuplicateModal = ref(false);
 const duplicateItems = ref<any[]>([]);
-const allPendingItems = ref<any[]>([]);
 
 const duplicateNamesString = computed(() => {
   return duplicateItems.value.map(i => i.name).join(', ');
@@ -1617,9 +1597,13 @@ async function mergeTrackersForDuplicates(duplicates: any[]) {
   for (const item of duplicates) {
     if (item.trackers && item.trackers.length > 0) {
       const trackersToMerge = item.trackers.map((url: string, idx: number) => ({ url, tier: idx }));
-      await torrentStore.saveTorrentTrackers([item.infoHash.toLowerCase()], trackersToMerge, 'append');
+      if (!await torrentStore.saveTorrentTrackers([item.infoHash.toLowerCase()], trackersToMerge, 'append')) {
+        alert(t('torrent.saveFailed'));
+        return false;
+      }
     }
   }
+  return true;
 }
 
 async function executeAdd(items: any[]) {
@@ -1659,69 +1643,21 @@ async function executeAdd(items: any[]) {
   return success;
 }
 
-async function confirmAddWithMerge() {
+async function submitAdd(mergeChoice?: boolean) {
   showDuplicateModal.value = false;
-  isSubmitting.value = true;
-  let success = false;
-  try {
-    await mergeTrackersForDuplicates(duplicateItems.value);
-    
-    // Add the non-duplicates
-    const currentHashes = new Set(torrentStore.torrents.map(t => t.id.toLowerCase()));
-    const nonDuplicates = allPendingItems.value.filter(t => !t.infoHash || !currentHashes.has(t.infoHash.toLowerCase()));
-    if (nonDuplicates.length > 0) {
-      success = await executeAdd(nonDuplicates);
-    } else {
-      success = true;
-    }
-    if (appStore.autoDeleteMode === 2 || (appStore.autoDeleteMode === 1 && success)) {
-      clearAddQueue();
-    }
-    closeAddModal();
-  } catch (err) {
-    console.error(err);
-    alert(t('dashboard.errorAdding'));
-    if (appStore.autoDeleteMode === 2) {
-      clearAddQueue();
-    }
-  } finally {
-    isSubmitting.value = false;
-  }
-}
-
-async function confirmAddWithNoMerge() {
-  showDuplicateModal.value = false;
-  isSubmitting.value = true;
-  let success = false;
-  try {
-    success = await executeAdd(allPendingItems.value);
-    if (appStore.autoDeleteMode === 2 || (appStore.autoDeleteMode === 1 && success)) {
-      clearAddQueue();
-    }
-    closeAddModal();
-  } catch (err) {
-    console.error(err);
-    alert(t('dashboard.errorAdding'));
-    if (appStore.autoDeleteMode === 2) {
-      clearAddQueue();
-    }
-  } finally {
-    isSubmitting.value = false;
-  }
-}
-
-async function submitAdd() {
+  if (isSubmitting.value || (addType.value === 'file' && pending.value)) return;
   isSubmitting.value = true;
   try {
     const torrentsToAdd: any[] = [];
 
     if (addType.value === 'file') {
-      parsedTorrents.value.forEach((pt, idx) => {
+      entries.value.forEach(({ file, parsed: pt }) => {
+        if (!pt) return;
         torrentsToAdd.push({
           name: pt.name,
           infoHash: pt.infoHash || '',
           trackers: pt.trackers || [],
-          file: selectedFiles.value[idx],
+          file,
         });
       });
     } else if (addType.value === 'url') {
@@ -1749,29 +1685,15 @@ async function submitAdd() {
     }
 
     const currentHashes = new Set(torrentStore.torrents.map(t => t.id.toLowerCase()));
-    const duplicates = torrentsToAdd.filter(t => t.infoHash && currentHashes.has(t.infoHash.toLowerCase()));
-
-    let success = false;
-    if (duplicates.length > 0) {
-      if (appStore.askBeforeMergeTrackers) {
-        duplicateItems.value = duplicates;
-        allPendingItems.value = torrentsToAdd;
-        closeAddModal();
-        showDuplicateModal.value = true;
-        isSubmitting.value = false;
-        return;
-      } else if (appStore.mergeDuplicateTrackers) {
-        await mergeTrackersForDuplicates(duplicates);
-        const nonDuplicates = torrentsToAdd.filter(t => !t.infoHash || !currentHashes.has(t.infoHash.toLowerCase()));
-        if (nonDuplicates.length > 0) {
-          success = await executeAdd(nonDuplicates);
-        } else {
-          success = true;
-        }
-      }
-    } else {
-      success = await executeAdd(torrentsToAdd);
+    const { duplicates, fresh } = splitDuplicates(torrentsToAdd, currentHashes);
+    if (duplicates.length && mergeChoice === undefined && appStore.askBeforeMergeTrackers) {
+      duplicateItems.value = duplicates;
+      closeAddModal();
+      showDuplicateModal.value = true;
+      return;
     }
+    const success = await submitBatch(fresh, duplicates, mergeChoice ?? appStore.mergeDuplicateTrackers,
+      executeAdd, mergeTrackersForDuplicates);
 
     if (appStore.autoDeleteMode === 2 || (appStore.autoDeleteMode === 1 && success)) {
       clearAddQueue();

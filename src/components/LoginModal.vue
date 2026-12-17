@@ -83,7 +83,8 @@ async function handleLogin() {
       errorMessage.value = '';
     } else {
       errorMessage.value = authStore.needsDirectLogin && result.error
-        ? t(`auth.${result.error}`)
+        ? t(authStore.dockerLogin && result.error === 'directPasswordRequired'
+          ? 'auth.dockerPasswordRequired' : `auth.${result.error}`)
         : result.error || t('auth.invalidCredentials');
     }
   } catch (err: any) {
@@ -147,7 +148,7 @@ function toggleLocale() {
               <span>{{ isConnectionIssue ? t('auth.connIssueTitle') : t('auth.modalTitle') }}</span>
             </p>
             <p class="text-xs opacity-60 mt-0.5 max-w-sm mx-auto">
-              {{ isConnectionIssue ? t('auth.connIssueSubtitle') : t(authStore.needsDirectLogin ? 'auth.directSubtitle' : 'auth.modalSubtitle') }}
+              {{ isConnectionIssue ? t('auth.connIssueSubtitle') : t(authStore.dockerLogin ? 'auth.dockerSubtitle' : authStore.needsDirectLogin ? 'auth.directSubtitle' : 'auth.modalSubtitle') }}
             </p>
           </div>
         </div>

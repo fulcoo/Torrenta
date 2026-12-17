@@ -1006,7 +1006,7 @@
         </div>
 
         <!-- Speed & Scheduler Panel -->
-        <div v-if="activeTab === 'speed'" class="card glassmorphic shadow-xl rounded-xl sm:rounded-2xl border border-base-content/10 p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-6 animate-fadeIn">
+        <div v-if="activeTab === 'speed'" class="card glassmorphic shadow-xl rounded-xl sm:rounded-2xl border border-base-content/10 p-3.5 sm:p-5 flex flex-col gap-4 animate-fadeIn">
           <!-- Global & Alternative Speed Limits -->
           <div class="relative text-left flex flex-col gap-3">
             <div class="flex flex-col gap-1">
@@ -1025,7 +1025,7 @@
               <span>{{ t('settings.serverSettingsUnavailable') }}</span>
             </div>
 
-            <div v-else class="flex flex-col gap-4 mt-2 bg-base-200/30 p-4 rounded-xl border border-base-content/5 relative">
+            <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3 bg-base-200/30 p-3 sm:p-4 rounded-xl border border-base-content/5 relative">
               <!-- Loading overlay when updating preferences -->
               <div v-if="savingPrefs" class="absolute inset-0 bg-base-200/50 backdrop-blur-xs flex items-center justify-center rounded-xl z-10">
                 <div class="flex items-center gap-2 text-xs font-bold">
@@ -1035,15 +1035,15 @@
               </div>
 
               <!-- Speed Note -->
-              <span class="text-[10px] opacity-60 bg-base-300/40 p-2.5 rounded-lg border border-base-content/5">{{ t('settings.speedUnitNote') }}</span>
+              <span class="lg:col-span-2 text-[10px] opacity-60 leading-relaxed">{{ t('settings.speedUnitNote') }}</span>
 
               <!-- Global Upload Speed -->
-              <div class="form-control w-full">
+              <div class="form-control w-full min-w-0">
                 <label class="label font-bold text-xs uppercase opacity-75 py-1">
                   <span>{{ t('settings.upLimitLabel') }}</span>
                 </label>
                 <div class="flex items-center gap-2 w-full">
-                  <div class="relative flex items-center w-full">
+                  <div class="relative flex items-center flex-1 min-w-0">
                     <input
                       :value="upLimitDisplay"
                       @input="(e: any) => e.target.value = e.target.value.replace(/\D/g, '')"
@@ -1082,21 +1082,19 @@
                         { value: 'MiB', label: 'MB/s' }
                       ]"
                       :disabled="savingPrefs"
-                      buttonClass="h-10 rounded-xl"
+                      buttonClass="!h-10 rounded-xl"
                     />
                   </div>
                 </div>
               </div>
 
-              <div class="h-px bg-base-content/5 my-1 w-full"></div>
-
               <!-- Global Download Speed -->
-              <div class="form-control w-full">
+              <div class="form-control w-full min-w-0">
                 <label class="label font-bold text-xs uppercase opacity-75 py-1">
                   <span>{{ t('settings.dlLimitLabel') }}</span>
                 </label>
                 <div class="flex items-center gap-2 w-full">
-                  <div class="relative flex items-center w-full">
+                  <div class="relative flex items-center flex-1 min-w-0">
                     <input
                       :value="dlLimitDisplay"
                       @input="(e: any) => e.target.value = e.target.value.replace(/\D/g, '')"
@@ -1135,21 +1133,21 @@
                         { value: 'MiB', label: 'MB/s' }
                       ]"
                       :disabled="savingPrefs"
-                      buttonClass="h-10 rounded-xl"
+                      buttonClass="!h-10 rounded-xl"
                     />
                   </div>
                 </div>
               </div>
 
-              <div class="h-px bg-base-content/5 my-2 w-full border-t border-base-content/10"></div>
+              <div class="h-px bg-base-content/10 lg:col-span-2"></div>
 
               <!-- Alternative Upload Speed -->
-              <div class="form-control w-full">
+              <div class="form-control w-full min-w-0">
                 <label class="label font-bold text-xs uppercase opacity-75 py-1">
                   <span>{{ t('settings.altUpLimitLabel') }}</span>
                 </label>
                 <div class="flex items-center gap-2 w-full">
-                  <div class="relative flex items-center w-full">
+                  <div class="relative flex items-center flex-1 min-w-0">
                     <input
                       :value="altUpLimitDisplay"
                       @input="(e: any) => e.target.value = e.target.value.replace(/\D/g, '')"
@@ -1188,21 +1186,19 @@
                         { value: 'MiB', label: 'MB/s' }
                       ]"
                       :disabled="savingPrefs"
-                      buttonClass="h-10 rounded-xl"
+                      buttonClass="!h-10 rounded-xl"
                     />
                   </div>
                 </div>
               </div>
 
-              <div class="h-px bg-base-content/5 my-1 w-full"></div>
-
               <!-- Alternative Download Speed -->
-              <div class="form-control w-full">
+              <div class="form-control w-full min-w-0">
                 <label class="label font-bold text-xs uppercase opacity-75 py-1">
                   <span>{{ t('settings.altDlLimitLabel') }}</span>
                 </label>
                 <div class="flex items-center gap-2 w-full">
-                  <div class="relative flex items-center w-full">
+                  <div class="relative flex items-center flex-1 min-w-0">
                     <input
                       :value="altDlLimitDisplay"
                       @input="(e: any) => e.target.value = e.target.value.replace(/\D/g, '')"
@@ -1241,7 +1237,7 @@
                         { value: 'MiB', label: 'MB/s' }
                       ]"
                       :disabled="savingPrefs"
-                      buttonClass="h-10 rounded-xl"
+                      buttonClass="!h-10 rounded-xl"
                     />
                   </div>
                 </div>
@@ -1269,7 +1265,7 @@
               <span>{{ t('settings.serverSettingsUnavailable') }}</span>
             </div>
 
-            <div v-else class="flex flex-col gap-4 mt-2 bg-base-200/30 p-4 rounded-xl border border-base-content/5 relative">
+            <div v-else class="flex flex-col gap-3 bg-base-200/30 p-3 sm:p-4 rounded-xl border border-base-content/5 relative">
               <!-- Loading overlay when updating preferences -->
               <div v-if="savingPrefs" class="absolute inset-0 bg-base-200/50 backdrop-blur-xs flex items-center justify-center rounded-xl z-10">
                 <div class="flex items-center gap-2 text-xs font-bold">
@@ -1293,13 +1289,14 @@
               </label>
 
               <!-- Conditionally show Scheduler options -->
-              <div v-if="prefs.scheduler_enabled" class="flex flex-col gap-4 mt-2 animate-fadeIn">
+              <div v-if="prefs.scheduler_enabled" class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 sm:gap-4 border-t border-base-content/10 pt-3 animate-fadeIn">
                 
                 <!-- Scheduler Days -->
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-col gap-2 min-w-0">
                   <span class="font-bold text-xs uppercase opacity-75">{{ t('settings.schedulerDaysLabel') }}</span>
-                  <div class="w-full sm:max-w-xs shrink-0">
+                  <div class="w-full">
                     <CustomSelect 
+                      buttonClass="!h-10 rounded-xl"
                       :modelValue="prefs.scheduler_days" 
                       @update:modelValue="(val: any) => updatePref('scheduler_days', parseInt(val))"
                       :options="[
@@ -1319,12 +1316,10 @@
                   </div>
                 </div>
 
-                <div class="h-px bg-base-content/5 my-1 w-full"></div>
-
                 <!-- Time Range selects -->
-                <div class="flex flex-col gap-3">
+                <div class="flex flex-col gap-2 min-w-0">
                   <span class="font-bold text-xs uppercase opacity-75">{{ t('settings.schedulerTimeLabel') }}</span>
-                  <div class="flex flex-col sm:flex-row gap-4 items-center bg-base-300/20 p-3 rounded-xl border border-base-content/5">
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                     
                     <!-- Start Hour / Min -->
                     <div class="flex items-center gap-2">
@@ -1334,7 +1329,7 @@
                           :value="prefs.schedule_from_hour"
                           :disabled="savingPrefs"
                           @change="(e: any) => updatePref('schedule_from_hour', parseInt(e.target.value))"
-                          class="select select-bordered select-xs rounded-lg bg-base-200 font-mono focus:outline-none"
+                          class="select select-bordered select-sm h-10 rounded-lg bg-base-200 font-mono focus:outline-none"
                         >
                           <option v-for="h in 24" :key="h-1" :value="h-1">{{ String(h-1).padStart(2, '0') }}</option>
                         </select>
@@ -1343,7 +1338,7 @@
                           :value="prefs.schedule_from_min"
                           :disabled="savingPrefs"
                           @change="(e: any) => updatePref('schedule_from_min', parseInt(e.target.value))"
-                          class="select select-bordered select-xs rounded-lg bg-base-200 font-mono focus:outline-none"
+                          class="select select-bordered select-sm h-10 rounded-lg bg-base-200 font-mono focus:outline-none"
                         >
                           <option v-for="m in 60" :key="m-1" :value="m-1">{{ String(m-1).padStart(2, '0') }}</option>
                         </select>
@@ -1360,7 +1355,7 @@
                           :value="prefs.schedule_to_hour"
                           :disabled="savingPrefs"
                           @change="(e: any) => updatePref('schedule_to_hour', parseInt(e.target.value))"
-                          class="select select-bordered select-xs rounded-lg bg-base-200 font-mono focus:outline-none"
+                          class="select select-bordered select-sm h-10 rounded-lg bg-base-200 font-mono focus:outline-none"
                         >
                           <option v-for="h in 24" :key="h-1" :value="h-1">{{ String(h-1).padStart(2, '0') }}</option>
                         </select>
@@ -1369,7 +1364,7 @@
                           :value="prefs.schedule_to_min"
                           :disabled="savingPrefs"
                           @change="(e: any) => updatePref('schedule_to_min', parseInt(e.target.value))"
-                          class="select select-bordered select-xs rounded-lg bg-base-200 font-mono focus:outline-none"
+                          class="select select-bordered select-sm h-10 rounded-lg bg-base-200 font-mono focus:outline-none"
                         >
                           <option v-for="m in 60" :key="m-1" :value="m-1">{{ String(m-1).padStart(2, '0') }}</option>
                         </select>
@@ -2343,7 +2338,7 @@
 
         <!-- 6. Security & Auth Panel -->
         <div v-if="activeTab === 'security'" class="flex flex-col gap-6">
-          <div class="card glassmorphic shadow-xl rounded-xl sm:rounded-2xl border border-base-content/10 p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-6 animate-fadeIn">
+          <div v-if="!authStore.dockerLogin" class="card glassmorphic shadow-xl rounded-xl sm:rounded-2xl border border-base-content/10 p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-6 animate-fadeIn">
             <!-- Header -->
             <div class="flex items-center justify-between pb-4 border-b border-base-content/10">
               <div class="flex flex-col gap-1 text-left">
@@ -2386,19 +2381,19 @@
                 </div>
                 <input
                   type="checkbox"
-                  class="toggle toggle-primary"
+                  class="toggle toggle-primary shrink-0"
                   v-model="authForm.enabled"
                 />
               </div>
 
               <!-- Configuration Form (Visible when enabled) -->
               <div v-if="authForm.enabled" class="flex flex-col gap-4 p-4 bg-base-200/30 rounded-2xl border border-base-content/5 animate-fadeIn">
-                <label v-if="authStore.supportsGatewayLoginPreference" class="flex items-center justify-between gap-4 p-3 rounded-xl bg-base-200/50">
+                <label v-if="authStore.supportsGatewayLoginPreference" class="flex items-center justify-between gap-4 py-3 pl-3 rounded-xl bg-base-200/50">
                   <span class="flex flex-col gap-1">
                     <span class="text-sm font-bold">{{ t('settings.skipGatewayPassword') }}</span>
                     <span class="text-xs opacity-70">{{ t('settings.skipGatewayPasswordDesc') }}</span>
                   </span>
-                  <input v-model="authForm.skipGatewayPassword" type="checkbox" class="toggle toggle-primary" />
+                  <input v-model="authForm.skipGatewayPassword" type="checkbox" class="toggle toggle-primary shrink-0" />
                 </label>
                 <!-- Username -->
                 <div class="form-control w-full">

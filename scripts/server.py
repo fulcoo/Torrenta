@@ -239,8 +239,42 @@ def get_user_settings_file(username=""):
         return os.path.join(DATA_DIR, f"user_settings_{clean_user}.json")
     return os.path.join(DATA_DIR, "user_settings.json")
 
+def sanitized_settings(raw):
+    settings = json.loads(raw)
+    if not isinstance(settings, dict):
+        raise ValueError('Expected settings object')
+    for section in (settings, settings.get('security'), settings.get('connection')):
+        if isinstance(section, dict):
+            section.pop('authPassword', None)
+            section.pop('password', None)
+    return json.dumps(settings, ensure_ascii=False)
+
+
+def scrub_legacy_settings():
+    # Remove previously persisted login secrets before accepting requests.
+    for name in os.listdir(DATA_DIR):
+        if not re.fullmatch(r'user_settings(?:_[\w-]+)?\.json', name):
+            continue
+        path = os.path.join(DATA_DIR, name)
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
+        try:
+            with open(path, encoding='utf-8') as source:
+                raw = source.read()
+            clean = sanitized_settings(raw)
+            if json.loads(raw) == json.loads(clean):
+                continue
+            temporary = f'{path}.{secrets.token_hex(8)}.tmp'
+            with open(temporary, 'x', encoding='utf-8') as target:
+                target.write(clean)
+            os.replace(temporary, path)
+        except (OSError, ValueError):
+            print('[WARN] Could not update legacy settings', file=sys.stderr)
+
+
 class SafeTorrentaHandler(SimpleHTTPRequestHandler):
     timeout = 30  # Prevent zombie worker threads on abandoned connections
+    docker = False
     gateway = False
     direct = False
     qb_cookie_prefix = ''
@@ -270,7 +304,8 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
         return self.authorize_request()
 
     def authorize_request(self):
-        return True
+        self.send_error(403)
+        return False
 
     def get_app_path(self, request_target):
         path, separator, query = request_target.partition('?')
@@ -324,18 +359,6 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
                 'clientIp': client_ip
             }
 
-    def _apply_cors_headers(self):
-        if getattr(self, '_cors_applied', False):
-            return
-        origin = self.headers.get('Origin')
-        if origin:
-            self.send_header('Access-Control-Allow-Origin', origin)
-            self.send_header('Access-Control-Allow-Credentials', 'true')
-            self.send_header('Vary', 'Origin')
-        else:
-            self.send_header('Access-Control-Allow-Origin', '*')
-        self._cors_applied = True
-
     def do_OPTIONS(self):
         try:
             self.send_response(200, "OK")
@@ -358,14 +381,7 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
 
         # 2. 自动登录凭据支持
         if clean_p == '/api/torrenta-autologin':
-            u = os.environ.get('QBITTORRENT_USER', '')
-            p = os.environ.get('QBITTORRENT_PASS', '')
-            resp = json.dumps({'username': u, 'password': p}).encode('utf-8')
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.end_headers()
-            self.wfile.write(resp)
-            return
+            return self.send_error(405)
 
         # 3. 个性化配置持久化读取 (支持 fnOS 与 Docker)
         if clean_p == '/api/user-settings':
@@ -388,7 +404,11 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
                 except:
                     data = "{}"
 
-            if self.gateway or self.direct:
+            try:
+                data = sanitized_settings(data)
+            except ValueError:
+                data = '{}'
+            if self.gateway or (self.direct and not self.docker):
                 data = self.with_gateway_login_preference(data, default_file)
             resp = data.encode('utf-8')
             self.send_response(200)
@@ -407,7 +427,28 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         clean_p = self.get_app_path(self.path).partition('?')[0]
 
-        if clean_p == '/api/gateway-login-preference' and (self.gateway or self.direct):
+        if clean_p == '/api/torrenta-autologin':
+            # Only authenticated fnOS sessions may exchange server credentials for a scoped cookie.
+            user = os.environ.get('QBITTORRENT_USER')
+            password = os.environ.get('QBITTORRENT_PASS')
+            if self.docker:
+                return self.send_error(404)
+            if not user or not password:
+                self.send_response(200)
+                self.send_header('Content-Length', '0')
+                return self.end_headers()
+            try:
+                cookies = self.qb_login_cookies(user, password)
+            except (OSError, HTTPException, ValueError):
+                return self.send_error(502)
+            if not cookies:
+                return self.send_error(401)
+            self.send_response(204)
+            for cookie in cookies:
+                self.send_scoped_qb_cookies(cookie, self.headers.get('X-Forwarded-Proto') == 'https')
+            return self.end_headers()
+
+        if clean_p == '/api/gateway-login-preference' and not self.docker and (self.gateway or self.direct):
             return self.save_gateway_login_preference()
 
         # 个性化配置持久化写入 (原子写入防损坏，跨更新/跨重启持久保留)
@@ -425,7 +466,7 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
                     return
                 body = self.rfile.read(content_len)
                 # 校验有效 JSON
-                json.loads(body.decode('utf-8'))
+                body = sanitized_settings(body.decode('utf-8')).encode('utf-8')
 
                 tmp_file = f"{target_file}.tmp"
                 with SETTINGS_WRITE_LOCK:
@@ -536,6 +577,20 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
             return
         self.send_error(404)
 
+    def qb_login_cookies(self, username, password):
+        connection = HTTPSConnection if parsed_qb.scheme == 'https' else HTTPConnection
+        qb_origin = f'{parsed_qb.scheme}://{QBITTORRENT_HOST}'
+        headers = {'Host': QBITTORRENT_HOST, 'Origin': qb_origin, 'Referer': f'{qb_origin}/'}
+        api_path = f"{parsed_qb.path.rstrip('/')}/api/v2"
+        with closing(connection(parsed_qb.hostname, parsed_qb.port, timeout=5)) as qb:
+            qb.request('POST', f'{api_path}/auth/login', urlencode({'username': username, 'password': password}),
+                       {**headers, 'Content-Type': 'application/x-www-form-urlencoded'})
+            with qb.getresponse() as response:
+                if response.status != 200 or response.read(16).strip() not in (b'Ok.', b''):
+                    return ()
+                return tuple(value for name, value in response.getheaders()
+                             if name.lower() == 'set-cookie' and QB_COOKIE_NAME.fullmatch(value.partition('=')[0]))
+
     def _proxy_request(self, method):
         target_url = f"{QBITTORRENT_URL}{self.get_app_path(self.path)}"
         req_body = None
@@ -624,7 +679,7 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
         is_https = self.headers.get('X-Forwarded-Proto', '').lower() == 'https'
         for name, value in headers:
             lower_name = name.lower()
-            if lower_name in ('transfer-encoding', 'connection'):
+            if lower_name in ('transfer-encoding', 'connection') or lower_name.startswith('access-control-'):
                 continue
             if self.direct and lower_name == 'www-authenticate':
                 continue
@@ -677,10 +732,6 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         try:
-            if not self.qb_cookie_prefix:
-                self._apply_cors_headers()
-                self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, HEAD')
-                self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Cookie')
             if self.direct:
                 self.send_header('X-Frame-Options', 'DENY')
             self.send_header('Cache-Control', 'private, no-store' if self.direct else 'no-cache')
@@ -789,7 +840,7 @@ class DirectTorrentaHandler(SafeTorrentaHandler):
             typed_password, self.server.direct_password.encode('utf-8')
         ):
             qb_credentials = False
-        elif username == qb_username and qb_password and hmac.compare_digest(
+        elif not self.docker and username == qb_username and qb_password and hmac.compare_digest(
             typed_password, qb_password.encode('utf-8')
         ):
             qb_credentials = True
@@ -799,8 +850,11 @@ class DirectTorrentaHandler(SafeTorrentaHandler):
             except (OSError, HTTPException, ValueError):
                 return self.send_direct_session(502, {'error': 'directBackendUnavailable'})
             if qb_cookies is None:
-                return self.send_direct_session(401, {'error': 'directPasswordRequired'})
-            if not qb_cookies:
+                if not (self.docker and qb_password and username == qb_username and
+                        hmac.compare_digest(typed_password, qb_password.encode('utf-8'))):
+                    return self.send_direct_session(401, {'error': 'directPasswordRequired'})
+                qb_cookies = ()
+            elif not qb_cookies:
                 return self.send_direct_session(401, {'error': 'invalidCredentials'})
             qb_credentials = True
 
@@ -840,17 +894,14 @@ class DirectTorrentaHandler(SafeTorrentaHandler):
                 if response.status not in (401, 403):
                     raise HTTPException('qBittorrent API unavailable')
 
-        with closing(connection(parsed_qb.hostname, parsed_qb.port, timeout=5)) as qb:
-            qb.request('POST', f'{api_path}/auth/login', urlencode({'username': username, 'password': password}),
-                       {**headers, 'Content-Type': 'application/x-www-form-urlencoded'})
-            with qb.getresponse() as response:
-                if response.status != 200 or response.read(16).strip() not in (b'Ok.', b''):
-                    return ()
-                return tuple(value for name, value in response.getheaders()
-                             if name.lower() == 'set-cookie' and QB_COOKIE_NAME.fullmatch(value.partition('=')[0]))
+        return self.qb_login_cookies(username, password)
 
 
-def start_tcp_server(port, handler=SafeTorrentaHandler, direct_config=None):
+class DockerTorrentaHandler(DirectTorrentaHandler):
+    docker = True
+
+
+def start_tcp_server(port, handler=DockerTorrentaHandler, direct_config=(WEB_ROOT, None)):
     while True:
         try:
             with ThreadingHTTPServer(('0.0.0.0', port), handler) as httpd:
@@ -940,6 +991,7 @@ def start_unix_socket(socket_path):
                 os.unlink(socket_path)
 
 if __name__ == '__main__':
+    scrub_legacy_settings()
     if GATEWAY_SOCKET_PATH:
         start_unix_socket(GATEWAY_SOCKET_PATH)
     else:

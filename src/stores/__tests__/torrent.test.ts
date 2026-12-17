@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { useTorrentStore } from '../torrent';
 import { useAppStore } from '../app';
+import { DownloaderFactory } from '@/services/adapters/factory';
+import { QBittorrentAdapter } from '@/services/adapters/qbittorrent';
 import { safeStorage } from '@/utils/storage';
 
 describe('torrentStore', () => {
@@ -164,6 +166,9 @@ describe('torrentStore', () => {
     const trackersSingle = await store.getTorrentTrackers(ids[0]);
     expect(trackersSingle).toHaveLength(2);
 
+    await store.saveTorrentTrackers([ids[0]], [{ url: 'https://extra', tier: 0 }], 'append');
+    expect(await store.getTorrentTrackers(ids[0])).toEqual([...trackersSingle, { url: 'https://extra', tier: 2 }]);
+
     // Multi torrent append
     const multiSuccess = await store.saveTorrentTrackers(
       [ids[0], ids[1]],
@@ -171,5 +176,63 @@ describe('torrentStore', () => {
       'append'
     );
     expect(multiSuccess).toBe(true);
+  });
+});
+
+describe('tracker persistence', () => {
+  const original = [{ url: 'https://a', tier: 0 }, { url: 'https://b', tier: 1 }];
+  const added = { url: 'https://c', tier: 0 };
+  async function setup() {
+    localStorage.clear();
+    setActivePinia(createPinia());
+    vi.restoreAllMocks();
+    const driver = new QBittorrentAdapter();
+    vi.spyOn(DownloaderFactory, 'create').mockReturnValue(driver);
+    vi.spyOn(driver, 'connect').mockResolvedValue(true);
+    vi.spyOn(driver, 'getTorrents').mockResolvedValue([]);
+    vi.spyOn(driver, 'getGlobalState').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(driver, 'getTags').mockResolvedValue([]);
+    vi.spyOn(driver, 'getCategories').mockResolvedValue({});
+    const get = vi.spyOn(driver, 'getTorrentTrackers').mockResolvedValue(original);
+    const remove = vi.spyOn(driver, 'removeTorrentTrackers').mockResolvedValue(true);
+    const add = vi.spyOn(driver, 'addTorrentTrackers').mockResolvedValue(true);
+    const store = useTorrentStore();
+    await store.bootClient();
+    store.stopSyncLoop();
+    return { store, get, remove, add };
+  }
+
+  it('appends only new URLs to a single torrent without deleting existing trackers', async () => {
+    const { store, remove, add } = await setup();
+    expect(await store.saveTorrentTrackers(['id'], [...original, added, added], 'append')).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(add).toHaveBeenCalledExactlyOnceWith('id', added.url);
+    store.stopSyncLoop();
+  });
+
+  it('never writes after a failed read', async () => {
+    const { store, get, remove, add } = await setup();
+    get.mockRejectedValueOnce(new Error('offline'));
+    expect(await store.saveTorrentTrackers(['id'], [added])).toBe(false);
+    expect(remove).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('stops if removal fails', async () => {
+    const { store, remove, add } = await setup();
+    remove.mockResolvedValue(false);
+    expect(await store.saveTorrentTrackers(['id'], [added])).toBe(false);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('restores the original tiers after failed add (rollback %s)', async restored => {
+    const { store, add } = await setup();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    add.mockResolvedValueOnce(false).mockResolvedValueOnce(restored);
+    expect(await store.saveTorrentTrackers(['id'], [added])).toBe(false);
+    expect(add).toHaveBeenLastCalledWith('id', 'https://a\n\nhttps://b');
+    expect(store.trackerRollbackFailed).toBe(!restored);
+    expect(error.mock.calls.length).toBe(restored ? 0 : 1);
+    vi.restoreAllMocks();
   });
 });

@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install
 COPY . .
-RUN npm run build
+RUN npm run build -- --mode docker
 
 # Stage 2: Serve the application with Python high-availability server (supports persistent user-settings & proxy)
 FROM python:3.11-alpine AS production-stage
