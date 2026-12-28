@@ -24,6 +24,90 @@ describe('torrentStore', () => {
     expect(store.customTags).toEqual([]);
   });
 
+  it('retains the last snapshot during outages and resets the grace period after recovery', async () => {
+    vi.useFakeTimers();
+    const store = useTorrentStore();
+    const driver = new QBittorrentAdapter();
+    vi.spyOn(DownloaderFactory, 'create').mockReturnValue(driver);
+    vi.spyOn(driver, 'connect').mockResolvedValue(true);
+    const list = vi.spyOn(driver, 'getTorrents').mockResolvedValue([{ id: 'one' } as any]);
+    vi.spyOn(driver, 'getGlobalState').mockResolvedValue({ allTorrentsCount: 0 } as any);
+    vi.spyOn(driver, 'getTags').mockResolvedValue(['work']);
+    const cats = vi.spyOn(driver, 'getCategories').mockResolvedValue({ Books: { savePath: '' } });
+    try {
+      await store.bootClient();
+      await vi.advanceTimersByTimeAsync(0);
+      let finishOldPoll!: () => void;
+      list.mockReturnValueOnce(new Promise(resolve => {
+        finishOldPoll = () => resolve([]);
+      }));
+      await vi.advanceTimersByTimeAsync(2500);
+      store.triggerSyncLoop();
+      await vi.advanceTimersByTimeAsync(0);
+      finishOldPoll();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.torrents[0]?.id).toBe('one');
+      list.mockRejectedValue(new Error('offline'));
+      cats.mockRejectedValue(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.isConnected).toBe(true);
+      expect(store.isReconnecting).toBe(true);
+      expect(store.torrents[0]?.id).toBe('one');
+      list.mockResolvedValueOnce([]);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(store.isReconnecting).toBe(false);
+      expect(store.torrents).toEqual([]);
+      expect(store.categories).toContain('Books');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.isConnected).toBe(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.isConnected).toBe(false);
+      list.mockResolvedValue([]);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(store.isConnected).toBe(true);
+    } finally {
+      store.stopSyncLoop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps confirmed run states and category paths when commands fail', async () => {
+    const driver = new QBittorrentAdapter();
+    vi.spyOn(DownloaderFactory, 'create').mockReturnValue(driver);
+    vi.spyOn(driver, 'connect').mockResolvedValue(true);
+    vi.spyOn(driver, 'getTorrents').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(driver, 'getGlobalState').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(driver, 'getTags').mockResolvedValue([]);
+    vi.spyOn(driver, 'getCategories').mockResolvedValue({});
+    vi.spyOn(driver, 'pauseTorrents').mockResolvedValueOnce(false).mockResolvedValue(true);
+    vi.spyOn(driver, 'resumeTorrents').mockRejectedValueOnce(Error('offline')).mockResolvedValue(true);
+    const edit = vi.spyOn(driver, 'editCategory').mockResolvedValue(false);
+    const store = useTorrentStore();
+    await store.bootClient();
+    store.stopSyncLoop();
+    store.torrents = [{ id: '1', status: 'downloading', rawState: 'downloading', progress: 50 } as any];
+    expect(await store.pauseTorrents(['all'])).toBe(false);
+    expect(store.torrents[0]).toMatchObject({ status: 'downloading', rawState: 'downloading' });
+    expect(await store.pauseTorrents(['1'])).toBe(true);
+    expect(await store.resumeTorrents(['1'])).toBe(false);
+    expect(store.torrents[0]).toMatchObject({ status: 'paused', rawState: 'stoppedDL' });
+    expect(await store.resumeTorrents(['all'])).toBe(true);
+    expect(store.torrents[0].status).toBe('downloading');
+
+    const app = useAppStore();
+    app.addCategory('Movies', '/one');
+    app.addPathToCategory('Movies', '/two');
+    expect(await store.updateCategoryPath('Movies', '/one', 'remove')).toBe(false);
+    expect(edit).toHaveBeenCalledWith('Movies', '/two');
+    expect(await store.updateCategoryPath('Movies', '/three', 'add')).toBe(false);
+    expect(app.categoryConfigs[0].paths).toEqual(['/one', '/two']);
+    edit.mockResolvedValue(true);
+    expect(await store.updateCategoryPath('Movies', '/one', 'remove')).toBe(true);
+    expect(await store.updateCategoryPath('Movies', '/three', 'add')).toBe(true);
+    expect(app.categoryConfigs[0].paths).toEqual(['/two', '/three']);
+    app.$dispose();
+  });
+
   it('should manage custom categories', () => {
     const store = useTorrentStore();
 

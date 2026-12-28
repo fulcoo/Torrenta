@@ -73,7 +73,7 @@ onMounted(async () => {
     window.addEventListener(DIRECT_SESSION_EXPIRED, authStore.clearDirectSession);
     if (!await authStore.restoreDirectSession()) return;
   }
-  if (authStore.fnosGateway) {
+  if (!authStore.directLogin) {
     await appStore.loadServerSettings();
     gatewaySettingsReady.value = true;
   }
@@ -248,7 +248,7 @@ const isSettings = computed(() => {
       :inert="authStore.isLocked ? true : undefined"
     >
       <transition name="fade" mode="out-in">
-        <component :is="currentView" v-if="gatewaySettingsReady && !authStore.needsDirectLogin" />
+        <component :is="currentView" v-if="gatewaySettingsReady && authStore.directSessionReady && !authStore.needsDirectLogin" />
       </transition>
     </main>
 

@@ -390,24 +390,22 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
             target_file = get_user_settings_file(username)
             default_file = get_user_settings_file("")
 
-            data = "{}"
-            if os.path.isfile(target_file):
+            # Only a missing file means first use. An unreadable file must block
+            # the client's initial full settings write until a read succeeds.
+            data = '{}'
+            for path in dict.fromkeys((target_file, default_file)):
                 try:
-                    with open(target_file, 'r', encoding='utf-8') as f:
-                        data = f.read().strip() or "{}"
-                except:
-                    data = "{}"
-            elif os.path.isfile(default_file):
-                try:
-                    with open(default_file, 'r', encoding='utf-8') as f:
-                        data = f.read().strip() or "{}"
-                except:
-                    data = "{}"
-
-            try:
-                data = sanitized_settings(data)
-            except ValueError:
-                data = '{}'
+                    with open(path, 'r', encoding='utf-8') as f:
+                        data = sanitized_settings(f.read())
+                    break
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError):
+                    self.send_response(503)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.end_headers()
+                    self.wfile.write(b'{"error":"settingsUnavailable"}')
+                    return
             if self.gateway or (self.direct and not self.docker):
                 data = self.with_gateway_login_preference(data, default_file)
             resp = data.encode('utf-8')

@@ -54,9 +54,13 @@ export function resolveBaseUrl(configuredUrl?: string): string {
 }
 
 function getConfiguredApiBase(): string {
-  if (usesDockerLogin()) return appApiPath('v2');
   const storedConfig = safeStorage.getJSON<{ url?: string } | null>('torrenta_app_config', null);
-  const url = typeof storedConfig?.url === 'string' ? storedConfig.url : undefined;
+  return downloaderBase(storedConfig?.url);
+}
+
+function downloaderBase(url?: string): string {
+  if (usesDockerLogin()) return appApiPath('v2');
+  if (typeof url !== 'string') return appApiPath('v2');
   const configuredUrl = url?.toLowerCase() || '';
   // Route local qBittorrent through the Vite dev proxy.
   if (import.meta.env.DEV && ['localhost:8080', '127.0.0.1:8080', '[::1]:8080'].some(
@@ -65,6 +69,11 @@ function getConfiguredApiBase(): string {
     return appApiPath('v2');
   }
   return resolveBaseUrl(url);
+}
+
+// A probe must neither retarget the shared client nor trigger its session recovery.
+export function createConnectionProbe(url: string) {
+  return axios.create({ baseURL: downloaderBase(url), timeout: 10000, withCredentials: true });
 }
 
 api.interceptors.request.use((config) => {

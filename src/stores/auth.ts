@@ -146,8 +146,8 @@ export const useAuthStore = defineStore('authStore', () => {
       const response = await fetch(appApiPath('torrenta-session'));
       if (!response.ok) return false;
       const data = await response.json();
-      await appStore.loadServerSettings();
       setDirectSession(data);
+      await appStore.loadServerSettings();
       return isAuthenticated.value;
     } catch {
       return false;
@@ -171,12 +171,16 @@ export const useAuthStore = defineStore('authStore', () => {
       if (data.qbCredentials && !dockerLogin) {
         appStore.saveConfig('', username, password, 'qbittorrent');
       }
-      await appStore.loadServerSettings();
+      directSessionReady.value = false;
       setDirectSession(data);
+      await appStore.loadServerSettings();
+      if (!isAuthenticated.value) return { success: false, error: 'invalidCredentials' };
       void torrentStore.bootClient().catch(() => {});
       return { success: true };
     } catch {
       return { success: false, error: 'directBackendUnavailable' };
+    } finally {
+      directSessionReady.value = true;
     }
   }
 
@@ -227,6 +231,7 @@ export const useAuthStore = defineStore('authStore', () => {
   }
 
   function clearDirectSession() {
+    appStore.resetSettingsSync();
     session.value = null;
     torrentStore.stopSyncLoop();
     torrentStore.isConnected = false;

@@ -250,6 +250,23 @@ describe('appStore', () => {
     expect(store.downloadPath).toBe('/data/downloads');
   });
 
+  it('keeps bound paths and default through incomplete snapshots until explicitly removed', () => {
+    const store = useAppStore();
+    store.addCategory('Movies', '/one');
+    store.addPathToCategory('Movies', '/two');
+    store.setDefaultCategory('Movies');
+    store.syncCategories({});
+    store.syncCategories({ Music: { savePath: '' } });
+    store.syncCategories({ Movies: { savePath: '/one' } });
+    expect(store.defaultCategory).toBe('Movies');
+    expect(safeStorage.getJSON('torrenta_category_configs', [])).toEqual([
+      { name: 'Movies', paths: ['/one', '/two'] },
+    ]);
+    store.removeCategory('Movies');
+    expect(store.categoryConfigs).toEqual([]);
+    expect(store.defaultCategory).toBe('');
+  });
+
   it('should sync categories with qBittorrent savePath object map and preserve paths', () => {
     const store = useAppStore();
 

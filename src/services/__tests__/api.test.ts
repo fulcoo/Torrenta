@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { appApiPath, resolveBaseUrl, api } from '../api';
 import { safeStorage } from '@/utils/storage';
+import { QBittorrentAdapter } from '../adapters/qbittorrent';
+import axios from 'axios';
 
 describe('api service', () => {
   beforeEach(() => {
@@ -10,6 +12,21 @@ describe('api service', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('keeps successful and failed connection probes away from the active endpoint', async () => {
+    const original = { url: 'https://active.invalid', username: 'original' };
+    safeStorage.setJSON('torrenta_app_config', original);
+    const probe = axios.create();
+    const create = vi.spyOn(axios, 'create').mockReturnValue(probe);
+    vi.spyOn(probe, 'post').mockResolvedValue({ data: 'Ok.' });
+    vi.spyOn(probe, 'get').mockRejectedValueOnce(Error('offline')).mockResolvedValue({ data: {} });
+    const driver = new QBittorrentAdapter();
+    await expect(driver.connect('https://other.invalid', 'test', '', true)).rejects.toThrow('offline');
+    expect(safeStorage.getJSON('torrenta_app_config', {})).toEqual(original);
+    expect(await driver.connect('https://other.invalid', 'test', '', true)).toBe(true);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ baseURL: 'https://other.invalid/api/v2' }));
+    expect(safeStorage.getJSON('torrenta_app_config', {})).toEqual(original);
   });
 
   describe('resolveBaseUrl', () => {

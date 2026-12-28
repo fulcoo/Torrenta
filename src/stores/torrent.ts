@@ -35,10 +35,10 @@ export const useTorrentStore = defineStore('torrentStore', () => {
   let driver: ReturnType<typeof DownloaderFactory.create> | null = null;
   let bootPromise: Promise<boolean> | null = null;
   let pollTimeoutId: any = null;
-  let isFetching = false;
-  let consecutiveFailures = 0;
-  const MAX_FAILURES_BEFORE_DISCONNECT = 3;
-  const pendingStates = new Map<string, { status: UnifiedTorrent['status']; timestamp: number }>();
+  let pollVersion = 0;
+  const failureSince = ref<number | null>(null);
+  const DISCONNECT_GRACE_MS = 30_000;
+  const pendingStates = new Map<string, { status: UnifiedTorrent['status']; rawState: string; timestamp: number }>();
 
   const simulatedTorrents = ref<UnifiedTorrent[]>([]);
   const downloadQueue = ref<string[]>(safeStorage.getJSON('torrenta_download_queue', []));
@@ -290,6 +290,27 @@ export const useTorrentStore = defineStore('torrentStore', () => {
     return false;
   }
 
+  const savingCategoryPath = ref(false);
+  async function updateCategoryPath(name: string, path: string, action: 'add' | 'remove') {
+    const category = appStore.categoryConfigs.find(c => c.name === name);
+    if (!category || !path.trim() || savingCategoryPath.value) return false;
+    const next = action === 'add' ? [...category.paths, path.trim()] : category.paths.filter(p => p !== path);
+    savingCategoryPath.value = true;
+    try {
+      if (!await editCategory(name, next[0] ?? '')) return false;
+      if (!appStore.categoryConfigs.includes(category)) return false;
+      if (action === 'add') appStore.addPathToCategory(name, path);
+      else appStore.removePathFromCategory(name, path);
+      // Supersede any in-flight snapshot with the old primary path.
+      if (isPollingActive.value) triggerSyncLoop();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      savingCategoryPath.value = false;
+    }
+  }
+
   async function removeCategory(name: string): Promise<boolean> {
     const cleanName = name.trim();
     if (!cleanName) return false;
@@ -371,6 +392,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
           : await driver.connect(appStore.url, appStore.username, appStore.password);
         if (success) {
           isConnected.value = true;
+          failureSince.value = null;
           isPollingActive.value = true;
           hasAttemptedBoot.value = true;
           isBooting.value = false;
@@ -413,6 +435,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
         appStore.saveConfig(targetUrl, targetUser, targetPass, appStore.driverType);
         driver = tempDriver;
         isConnected.value = true;
+        failureSince.value = null;
         isPollingActive.value = true;
         hasAttemptedBoot.value = true;
         isBooting.value = false;
@@ -436,6 +459,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
   }
 
   function stopSyncLoop() {
+    pollVersion++;
     isPollingActive.value = false;
     if (pollTimeoutId) {
       clearTimeout(pollTimeoutId);
@@ -449,9 +473,8 @@ export const useTorrentStore = defineStore('torrentStore', () => {
 
     async function poll() {
       if (!isPollingActive.value) return;
-      if (isFetching) return;
-
-      isFetching = true;
+      // A wake-up or manual refresh supersedes any suspended request.
+      const version = ++pollVersion;
       try {
         if (appStore.simulationMode) {
           if (simulatedTorrents.value.length === 0) {
@@ -527,7 +550,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
             allTorrentsCount: simulatedTorrents.value.length,
           };
           isConnected.value = true;
-          consecutiveFailures = 0;
+          failureSince.value = null;
         } else {
           if (!driver) {
             driver = DownloaderFactory.create(appStore.driverType);
@@ -536,26 +559,25 @@ export const useTorrentStore = defineStore('torrentStore', () => {
           // If marked disconnected, attempt proactive reconnect with saved credentials
           if (!isConnected.value) {
             try {
-              const reconnected = usesDockerLogin() || await requestServerLogin()
-                ? await driver.connect('')
-                : await driver.connect(appStore.url, appStore.username, appStore.password);
-              if (reconnected) {
-                isConnected.value = true;
-                consecutiveFailures = 0;
-                connectionError.value = null;
+              if (usesDockerLogin() || await requestServerLogin()) {
+                await driver.connect('');
+              } else {
+                await driver.connect(appStore.url, appStore.username, appStore.password);
               }
             } catch {
               // Still reconnecting, proceed to attempt data fetch or wait for next poll
             }
           }
 
-          // Concurrency Guard: execute getTorrents, getGlobalState, getTags and getCategories concurrently
+          if (version !== pollVersion) return;
+          // Optional endpoints can fail independently. Only replace successful snapshots.
           const [rawList, rawStats, rawTags, rawCategories] = await Promise.all([
             driver.getTorrents(),
-            driver.getGlobalState(),
-            driver.getTags(),
-            driver.getCategories(),
+            driver.getGlobalState().catch(() => null),
+            driver.getTags().catch(() => null),
+            driver.getCategories().catch(() => null),
           ]);
+          if (version !== pollVersion) return;
 
           // Reconcile categories from the server with appStore
           if (rawCategories) {
@@ -576,8 +598,8 @@ export const useTorrentStore = defineStore('torrentStore', () => {
               const pending = pendingStates.get(t.id);
               if (pending) {
                 if (now - pending.timestamp < 2500) {
-                  // Enforce optimistic state unconditionally for 2.5s to let backend catch up
-                  return { ...t, status: pending.status };
+                  // Ignore stale run states briefly after an acknowledged command.
+                  return { ...t, status: pending.status, rawState: pending.rawState };
                 } else {
                   // Time window expired, let server state take over and cleanup
                   pendingStates.delete(t.id);
@@ -587,10 +609,10 @@ export const useTorrentStore = defineStore('torrentStore', () => {
             });
           }
 
-          globalState.value = rawStats;
-          systemTags.value = rawTags;
+          if (rawStats) globalState.value = rawStats;
+          if (rawTags) systemTags.value = rawTags;
           isConnected.value = true;
-          consecutiveFailures = 0;
+          failureSince.value = null;
           connectionError.value = null;
 
           // Touch auth session on successful sync to extend active sliding window
@@ -603,19 +625,17 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       } catch (err: any) {
         const isDocHidden = typeof document !== 'undefined' && document.hidden;
         // Do not penalize connection state or count failures when document is hidden in mobile background
-        if (!isDocHidden) {
-          consecutiveFailures++;
-          console.warn(`Torrenta telemetry dropped sync (${consecutiveFailures}/${MAX_FAILURES_BEFORE_DISCONNECT}):`, err);
-          // Only set disconnected after consecutive failures while active/visible to avoid flapping on transient blips
-          if (consecutiveFailures >= MAX_FAILURES_BEFORE_DISCONNECT) {
+        if (version === pollVersion && !isDocHidden) {
+          const now = Date.now();
+          failureSince.value ??= now;
+          if (now - failureSince.value >= DISCONNECT_GRACE_MS) {
             isConnected.value = false;
             connectionError.value = err?.message || 'Connection lost';
           }
         }
       } finally {
-        isFetching = false;
         // Schedule next poll recursively
-        if (isPollingActive.value) {
+        if (isPollingActive.value && version === pollVersion) {
           const isDocHidden = typeof document !== 'undefined' && document.hidden;
           // When active, poll every 2500ms.
           // When hidden (mobile background / minimized), pause aggressive polling to avoid OS socket errors and battery drain.
@@ -636,12 +656,6 @@ export const useTorrentStore = defineStore('torrentStore', () => {
         const now = Date.now();
         if (now - lastWakeupTime < 400) return; // Debounce rapid dual triggers (e.g. visibility + focus)
         lastWakeupTime = now;
-
-        // Reset failure counter on wake-up to give fresh connection opportunity
-        consecutiveFailures = 0;
-
-        // Release lock if a previous request was suspended mid-flight during backgrounding
-        isFetching = false;
 
         if (pollTimeoutId) {
           clearTimeout(pollTimeoutId);
@@ -700,30 +714,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       return true;
     }
 
-    if (!driver) return false;
-
-    const matchAll = ids.includes('all');
-    const resolvedIds = matchAll ? torrents.value.map((t) => t.id) : ids;
-    
-    // Optimistic state: set pendingState immediately
-    resolvedIds.forEach((id) => {
-      pendingStates.set(id, { status: 'paused', timestamp: Date.now() });
-    });
-    
-    // Update local UI immediately
-    torrents.value = torrents.value.map((t) =>
-      (matchAll || ids.includes(t.id)) ? { ...t, status: 'paused' as const, rawState: t.progress >= 100 ? 'stoppedUP' : 'stoppedDL' } : t
-    );
-
-    const success = await driver.pauseTorrents(ids);
-    if (!success) {
-      // Revert optimistic state on failure
-      resolvedIds.forEach((id) => {
-        pendingStates.delete(id);
-      });
-      triggerSyncLoop();
-    }
-    return success;
+    return changeRunState(ids, true);
   }
 
   async function resumeTorrents(ids: string[]) {
@@ -745,36 +736,33 @@ export const useTorrentStore = defineStore('torrentStore', () => {
       return true;
     }
 
-    if (!driver) return false;
+    return changeRunState(ids, false);
+  }
 
-    const matchAll = ids.includes('all');
-    const resolvedIds = matchAll ? torrents.value.map((t) => t.id) : ids;
-
-    // Optimistic state: set pendingState immediately
-    resolvedIds.forEach((id) => {
-      const t = torrents.value.find((x) => x.id === id);
-      const targetStatus = (t && t.progress >= 100) ? 'seeding' : 'downloading';
-      pendingStates.set(id, { status: targetStatus, timestamp: Date.now() });
-    });
-
-    // Update local UI immediately
-    torrents.value = torrents.value.map((t) => {
-      if (matchAll || ids.includes(t.id)) {
-        const targetStatus = t.progress >= 100 ? ('seeding' as const) : ('downloading' as const);
-        return { ...t, status: targetStatus };
-      }
-      return t;
-    });
-
-    const success = await driver.resumeTorrents(ids);
-    if (!success) {
-      // Revert optimistic state on failure
-      resolvedIds.forEach((id) => {
-        pendingStates.delete(id);
-      });
-      triggerSyncLoop();
+  async function changeRunState(ids: string[], pause: boolean) {
+    const currentDriver = driver;
+    if (!currentDriver) return false;
+    const selected = new Set(ids);
+    try {
+      const success = pause
+        ? await currentDriver.pauseTorrents(ids)
+        : await currentDriver.resumeTorrents(ids);
+      if (!success || currentDriver !== driver || appStore.simulationMode) return false;
+    } catch {
+      return false;
     }
-    return success;
+
+    // Keep the last confirmed state on failure, even if the next poll is offline.
+    const timestamp = Date.now();
+    torrents.value = torrents.value.map(t => {
+      if (!selected.has('all') && !selected.has(t.id)) return t;
+      const complete = t.progress >= 100;
+      const status = pause ? 'paused' : complete ? 'seeding' : 'downloading';
+      const rawState = pause ? (complete ? 'stoppedUP' : 'stoppedDL') : (complete ? 'uploading' : 'downloading');
+      pendingStates.set(t.id, { status, rawState, timestamp });
+      return { ...t, status, rawState };
+    });
+    return true;
   }
 
   async function deleteTorrents(ids: string[], deleteData: boolean) {
@@ -1455,6 +1443,7 @@ export const useTorrentStore = defineStore('torrentStore', () => {
     globalState,
     isPollingActive,
     isConnected,
+    isReconnecting: computed(() => isConnected.value && failureSince.value !== null),
     connectionError,
     hasAttemptedBoot,
     isBooting,
@@ -1473,6 +1462,8 @@ export const useTorrentStore = defineStore('torrentStore', () => {
     removeCustomCategory,
     createCategory,
     editCategory,
+    updateCategoryPath,
+    savingCategoryPath,
     removeCategory,
     addCustomTag,
     removeCustomTag,

@@ -121,12 +121,17 @@ describe('QBittorrentAdapter', () => {
       expect(torrents[0].magnet_uri).toBe('magnet:?xt=urn:btih:hash2&dn=CustomName&tr=http://tracker.com');
     });
 
-    it('should return empty list if getTorrents api call fails', async () => {
+    it('distinguishes failed requests from successful empty snapshots', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.mocked(api.get).mockRejectedValueOnce(new Error('API failure'));
 
-      const torrents = await adapter.getTorrents();
-      expect(torrents).toEqual([]);
+      await expect(adapter.getTorrents()).rejects.toThrow('API failure');
+      vi.mocked(api.get).mockRejectedValueOnce(new Error('offline'));
+      await expect(adapter.getCategories()).rejects.toThrow('offline');
+      vi.mocked(api.get).mockResolvedValueOnce({ data: '<html>' });
+      await expect(adapter.getCategories()).rejects.toThrow('Invalid category map');
+      vi.mocked(api.get).mockResolvedValueOnce({ data: [] });
+      await expect(adapter.getTorrents()).resolves.toEqual([]);
       expect(consoleSpy).toHaveBeenCalled();
     });
   });

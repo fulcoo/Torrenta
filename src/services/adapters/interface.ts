@@ -26,7 +26,7 @@ export interface AddTorrentOptions {
 }
 
 export interface DownloaderAdapter {
-  connect(url: string, username?: string, password?: string): Promise<boolean>;
+  connect(url: string, username?: string, password?: string, testOnly?: boolean): Promise<boolean>;
   getTorrents(): Promise<UnifiedTorrent[]>;
   getGlobalState(): Promise<GlobalState>;
   pauseTorrents(ids: string[]): Promise<boolean>;

@@ -366,7 +366,8 @@
                     </button>
                     <button 
                       type="button" 
-                      @click="torrentStore.removeCategory(cat.name)" 
+                      :disabled="torrentStore.savingCategoryPath"
+                      @click="torrentStore.removeCategory(cat.name)"
                       class="btn btn-ghost btn-xs btn-circle text-error hover:bg-error/15 h-6 w-6" 
                       :title="t('settings.removeCategory')"
                     >
@@ -384,7 +385,7 @@
                       class="flex items-center justify-between px-3 py-2 bg-base-300/40 rounded-lg border border-base-content/5 text-[11px] font-mono"
                     >
                       <span class="truncate pr-4">{{ path }}</span>
-                      <button type="button" @click="removeCategoryPath(cat.name, path)" class="btn btn-ghost btn-xs btn-circle text-error hover:bg-error/10 h-5 w-5 min-h-[20px]">
+                      <button type="button" :disabled="torrentStore.savingCategoryPath" @click="removeCategoryPath(cat.name, path)" class="btn btn-ghost btn-xs btn-circle text-error hover:bg-error/10 h-5 w-5 min-h-[20px]">
                         <XIcon class="h-3 w-3" />
                       </button>
                     </div>
@@ -2648,7 +2649,7 @@
           <button 
             type="button" 
             class="btn btn-secondary btn-sm rounded-xl font-bold" 
-            :disabled="!canSubmitAddPath"
+            :disabled="!canSubmitAddPath || torrentStore.savingCategoryPath"
             @click="submitAddPath"
           >
             {{ t('settings.addPathBtn') }}
@@ -3285,6 +3286,7 @@ function switchToDropdown() {
 }
 
 async function submitAddPath() {
+  if (torrentStore.savingCategoryPath) return;
   let targetPath = '';
   if (torrentStore.torrentSavePaths.length === 0 || isManualPathInput.value || selectedPathOption.value === '__custom__') {
     targetPath = manualPathInput.value.trim();
@@ -3293,20 +3295,18 @@ async function submitAddPath() {
   }
 
   if (targetPath && activeCategoryForPath.value) {
-    appStore.addPathToCategory(activeCategoryForPath.value, targetPath);
-    const cat = appStore.categoryConfigs.find((c) => c.name === activeCategoryForPath.value);
-    if (cat && cat.paths.length > 0) {
-      await torrentStore.editCategory(activeCategoryForPath.value, cat.paths[0]);
+    if (!await torrentStore.updateCategoryPath(activeCategoryForPath.value, targetPath, 'add')) {
+      alert(t('settings.categoryPathFailed'));
+      return;
     }
   }
   showAddPathModal.value = false;
 }
 
 async function removeCategoryPath(catName: string, path: string) {
-  appStore.removePathFromCategory(catName, path);
-  const cat = appStore.categoryConfigs.find((c) => c.name === catName);
-  const nextPath = cat && cat.paths.length > 0 ? cat.paths[0] : '';
-  await torrentStore.editCategory(catName, nextPath);
+  if (!await torrentStore.updateCategoryPath(catName, path, 'remove')) {
+    alert(t('settings.categoryPathFailed'));
+  }
 }
 
 const newWatchPath = ref('');
@@ -3480,7 +3480,7 @@ async function testConnection() {
 
   try {
     const testDriver = DownloaderFactory.create(form.driverType);
-    const success = await testDriver.connect(form.url, form.username, form.password);
+    const success = await testDriver.connect(form.url, form.username, form.password, true);
     if (success) {
       testStatus.value = 'success';
     } else {

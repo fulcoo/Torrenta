@@ -15,6 +15,9 @@
       </div>
     </div>
 
+    <div v-if="torrentStore.isReconnecting" role="status" class="rounded-xl bg-warning/10 p-3 text-xs font-semibold">
+      {{ t('dashboard.reconnecting') }}
+    </div>
     <!-- Connection Offline Warning Banner -->
     <div 
       v-if="!torrentStore.isConnected" 
@@ -1309,7 +1312,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted } from 'vue';
+import { useTorrentDetails } from '@/utils/useTorrentDetails';
 import { useAppStore } from '@/stores/app';
 import { useTorrentStore } from '@/stores/torrent';
 import { useI18n } from '@/i18n/useI18n';
@@ -1322,7 +1326,7 @@ import EditTrackerModal from '@/components/EditTrackerModal.vue';
 import TorrentTrackerInfo from '@/components/TorrentTrackerInfo.vue';
 import { useAddQueue, splitDuplicates, submitBatch } from '@/utils/addQueue';
 import { buildFileTree, parseMagnetLink, type FileTreeNode } from '@/utils/torrentParser';
-import type { UnifiedTorrent, TorrentProperties } from '@/models/torrent';
+import type { UnifiedTorrent } from '@/models/torrent';
 import { matchTorrentStatus } from '@/utils/torrentStatus';
 import {
   AlertTriangleIcon,
@@ -1385,36 +1389,7 @@ async function copyTorrentMagnet(torrent?: UnifiedTorrent | null) {
 }
 
 const selectedDetailTorrent = ref<UnifiedTorrent | null>(null);
-const detailProperties = ref<TorrentProperties | null>(null);
-let detailsPollIntervalId: any = null;
-
-watch(selectedDetailTorrent, (newVal) => {
-  if (detailsPollIntervalId) {
-    clearInterval(detailsPollIntervalId);
-    detailsPollIntervalId = null;
-  }
-  detailProperties.value = null;
-
-  if (newVal) {
-    const fetchProps = async () => {
-      try {
-        const propsData = await torrentStore.getTorrentProperties(newVal.id);
-        detailProperties.value = propsData;
-      } catch (err) {
-        console.error('Failed to poll torrent properties:', err);
-      }
-    };
-    fetchProps();
-    detailsPollIntervalId = setInterval(fetchProps, 2000);
-  }
-});
-
-onUnmounted(() => {
-  if (detailsPollIntervalId) {
-    clearInterval(detailsPollIntervalId);
-    detailsPollIntervalId = null;
-  }
-});
+const detailProperties = useTorrentDetails(() => selectedDetailTorrent.value?.id, torrentStore.getTorrentProperties);
 
 const addForm = reactive({
   urls: '',
@@ -1754,6 +1729,7 @@ const deleteFilesFromDisk = ref(false);
 
 // Auto-boot loop on mount
 onMounted(() => {
+  if (torrentStore.isPollingActive) return;
   torrentStore.bootClient().catch((e) => {
     console.warn('Dashboard boot sync connection not ready:', e);
   });

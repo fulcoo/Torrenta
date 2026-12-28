@@ -18,6 +18,24 @@ describe('authStore', () => {
     vi.unstubAllGlobals();
   });
 
+  it('loads saved Docker paths after the server confirms the session', async () => {
+    vi.stubEnv('MODE', 'docker');
+    const request = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ username: 'alex', expiresAt: Date.now() + SESSION_DURATION_MS }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({
+        category_mapping: { categoryConfigs: [{ name: 'Shows', paths: ['/series'] }] },
+      }) });
+    vi.stubGlobal('fetch', request);
+    const auth = useAuthStore();
+    try {
+      expect(await auth.restoreDirectSession()).toBe(true);
+      expect(request.mock.calls[1][0]).toBe('/api/user-settings');
+      expect(useAppStore().categoryConfigs).toEqual([{ name: 'Shows', paths: ['/series'] }]);
+    } finally {
+      auth.stopTicker();
+    }
+  });
+
   it('requires a Docker server session and never saves the login secret', async () => {
     vi.stubEnv('MODE', 'docker');
     safeStorage.setItem('torrenta_password', 'old');

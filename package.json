@@ -1,7 +1,7 @@
 {
   "name": "torrenta",
   "private": true,
-  "version": "0.4.10",
+  "version": "0.4.11",
   "description": "✨ A beautiful, easy-to-use, and lightweight WebUI client for qBittorrent. 🚀",
   "type": "module",
   "scripts": {

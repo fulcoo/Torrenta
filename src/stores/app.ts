@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { safeStorage } from '@/utils/storage';
-import { useAuthStore } from '@/stores/auth';
-import { appApiPath, usesDockerLogin, usesDirectLogin, usesFnOSGateway } from '@/services/api';
+import { useAuthStore, type SecurityConfig } from '@/stores/auth';
+import { usesDockerLogin, usesDirectLogin } from '@/services/api';
+import { useSettingsSync } from './settingsSync';
 
 export interface CategoryConfig {
   name: string;
@@ -70,226 +71,214 @@ export const useAppStore = defineStore('appStore', () => {
   const downloadPath = ref(safeStorage.getItem('torrenta_download_path') || '');
   const autoDeleteMode = ref(parseInt(safeStorage.getItem('torrenta_auto_delete_mode') || '0', 10));
 
-  let syncTimer: any = null;
-
-  function scheduleServerSync(delay = 500) {
-    if (typeof window === 'undefined') return;
-    if (syncTimer) clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => {
-      persistSettingsToServer();
-    }, delay);
+  function securitySnapshot(): SecurityConfig {
+    return useAuthStore().getSecurityData();
   }
 
-  async function persistSettingsToServer() {
-    if (typeof fetch === 'undefined' || (dockerLogin && !useAuthStore().isAuthenticated)) return;
-    try {
-      const payload = {
-        version: 1,
-        updated_at: Math.floor(Date.now() / 1000),
-        appearance: {
-          theme: theme.value,
-          locale: locale.value,
-          speedChartCollapsed: speedChartCollapsed.value,
-          hideSpeedCard: hideSpeedCard.value,
-        },
-        sidebar: {
-          order: sidebarOrder.value,
-          hidden: sidebarHidden.value,
-          collapsed: sidebarCollapsed.value,
-          isCollapsed: isSidebarCollapsed.value,
-        },
-        category_mapping: {
-          categoryConfigs: categoryConfigs.value,
-        },
-        task_defaults: {
-          defaultCategory: defaultCategory.value,
-          addToTopOfQueue: addToTopOfQueue.value,
-          doNotStart: doNotStart.value,
-          mergeDuplicateTrackers: mergeDuplicateTrackers.value,
-          askBeforeMergeTrackers: askBeforeMergeTrackers.value,
-          skipChecking: skipChecking.value,
-          autoTMM: autoTMM.value,
-          contentLayout: contentLayout.value,
-          stopCondition: stopCondition.value,
-          forced: forced.value,
-          useDownloadPath: useDownloadPath.value,
-          downloadPath: downloadPath.value,
-          autoDeleteMode: autoDeleteMode.value,
-        },
-        connection: {
-          url: url.value,
-          username: username.value,
-          driverType: driverType.value,
-        },
-        security: useAuthStore().getSecurityData(),
-      };
+  function settingsSnapshot() {
+    return {
+      version: 1,
+      updated_at: Math.floor(Date.now() / 1000),
+      appearance: {
+        theme: theme.value,
+        locale: locale.value,
+        speedChartCollapsed: speedChartCollapsed.value,
+        hideSpeedCard: hideSpeedCard.value,
+      },
+      sidebar: {
+        order: sidebarOrder.value,
+        hidden: sidebarHidden.value,
+        collapsed: sidebarCollapsed.value,
+        isCollapsed: isSidebarCollapsed.value,
+      },
+      category_mapping: {
+        categoryConfigs: categoryConfigs.value,
+      },
+      task_defaults: {
+        defaultCategory: defaultCategory.value,
+        addToTopOfQueue: addToTopOfQueue.value,
+        doNotStart: doNotStart.value,
+        mergeDuplicateTrackers: mergeDuplicateTrackers.value,
+        askBeforeMergeTrackers: askBeforeMergeTrackers.value,
+        skipChecking: skipChecking.value,
+        autoTMM: autoTMM.value,
+        contentLayout: contentLayout.value,
+        stopCondition: stopCondition.value,
+        forced: forced.value,
+        useDownloadPath: useDownloadPath.value,
+        downloadPath: downloadPath.value,
+        autoDeleteMode: autoDeleteMode.value,
+      },
+      connection: {
+        url: url.value,
+        username: username.value,
+        driverType: driverType.value,
+      },
+      security: securitySnapshot(),
+    };
+  }
 
-      await fetch(appApiPath('user-settings'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-    } catch (err) {
-      // Non-blocking fallback to local storage
+  const { scheduleServerSync, persistSettingsToServer, loadServerSettings, resetSettingsSync } =
+    useSettingsSync(settingsSnapshot, hydrateSettings, (): boolean => !usesDirectLogin() || useAuthStore().isAuthenticated);
+
+  function hydrateSettings(data: Record<string, any>, baseline: ReturnType<typeof settingsSnapshot>) {
+    // Preserve edits made while the initial read was pending or being retried.
+    const current = settingsSnapshot();
+    for (const section of ['appearance', 'sidebar', 'task_defaults', 'security', 'connection'] as const) {
+      if (!data[section] || typeof data[section] !== 'object') continue;
+      for (const key of Object.keys(current[section])) {
+        if (JSON.stringify(Reflect.get(current[section], key)) !== JSON.stringify(Reflect.get(baseline[section], key))) {
+          delete data[section][key];
+        }
+      }
     }
-  }
 
-  async function loadServerSettings() {
-    if (typeof fetch === 'undefined' || (dockerLogin && !useAuthStore().isAuthenticated)) return;
-    try {
-      const res = await fetch(appApiPath('user-settings'));
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data || typeof data !== 'object' || Object.keys(data).length === 0) {
-        return;
+    // Security Settings
+    if (data.security) {
+      const authStore = useAuthStore();
+      authStore.hydrateSecurityData(data.security);
+    }
+
+    // 1. Appearance
+    if (data.appearance) {
+      if (data.appearance.theme && data.appearance.theme !== theme.value) {
+        theme.value = data.appearance.theme;
+        safeStorage.setItem('torrenta_theme', data.appearance.theme);
+        if (typeof document !== 'undefined') {
+          document.documentElement.setAttribute('data-theme', data.appearance.theme);
+        }
       }
-
-      // Security Settings
-      if (data.security) {
-        const authStore = useAuthStore();
-        authStore.hydrateSecurityData(data.security);
+      if (data.appearance.locale && (data.appearance.locale === 'zh' || data.appearance.locale === 'en')) {
+        locale.value = data.appearance.locale;
+        safeStorage.setItem('torrenta_locale', data.appearance.locale);
       }
+      if (typeof data.appearance.speedChartCollapsed === 'boolean') {
+        speedChartCollapsed.value = data.appearance.speedChartCollapsed;
+        safeStorage.setItem('torrenta_speed_chart_collapsed', String(data.appearance.speedChartCollapsed));
+      }
+      if (typeof data.appearance.hideSpeedCard === 'boolean') {
+        hideSpeedCard.value = data.appearance.hideSpeedCard;
+        safeStorage.setItem('torrenta_hide_speed_card', String(data.appearance.hideSpeedCard));
+      }
+    }
 
-      // 1. Appearance
-      if (data.appearance) {
-        if (data.appearance.theme && data.appearance.theme !== theme.value) {
-          theme.value = data.appearance.theme;
-          safeStorage.setItem('torrenta_theme', data.appearance.theme);
-          if (typeof document !== 'undefined') {
-            document.documentElement.setAttribute('data-theme', data.appearance.theme);
+    // 2. Category mapping
+    if (data.category_mapping?.categoryConfigs && Array.isArray(data.category_mapping.categoryConfigs)) {
+      const serverConfigs: CategoryConfig[] = data.category_mapping.categoryConfigs;
+      // Merge with existing category configs so paths aren't wiped
+      const merged: CategoryConfig[] = [...categoryConfigs.value];
+      serverConfigs.forEach((sc) => {
+        const previous = baseline.category_mapping.categoryConfigs.find(c => c.name === sc.name);
+        const found = merged.find((c) => c.name === sc.name);
+        // A poll can prune an unbound category before its remote paths arrive.
+        if (!found && previous?.paths.length) return;
+        if (!found) {
+          merged.push({ name: sc.name, paths: Array.isArray(sc.paths) ? [...sc.paths] : [] });
+        } else {
+          if (Array.isArray(sc.paths)) {
+            sc.paths.forEach((p) => {
+              if (p && !found.paths.includes(p) && !previous?.paths.includes(p)) {
+                found.paths.push(p);
+              }
+            });
           }
         }
-        if (data.appearance.locale && (data.appearance.locale === 'zh' || data.appearance.locale === 'en')) {
-          locale.value = data.appearance.locale;
-          safeStorage.setItem('torrenta_locale', data.appearance.locale);
-        }
-        if (typeof data.appearance.speedChartCollapsed === 'boolean') {
-          speedChartCollapsed.value = data.appearance.speedChartCollapsed;
-          safeStorage.setItem('torrenta_speed_chart_collapsed', String(data.appearance.speedChartCollapsed));
-        }
-        if (typeof data.appearance.hideSpeedCard === 'boolean') {
-          hideSpeedCard.value = data.appearance.hideSpeedCard;
-          safeStorage.setItem('torrenta_hide_speed_card', String(data.appearance.hideSpeedCard));
-        }
-      }
+      });
+      categoryConfigs.value = merged;
+      safeStorage.setJSON('torrenta_category_configs', merged);
+    }
 
-      // 2. Category mapping
-      if (data.category_mapping?.categoryConfigs && Array.isArray(data.category_mapping.categoryConfigs)) {
-        const serverConfigs: CategoryConfig[] = data.category_mapping.categoryConfigs;
-        // Merge with existing category configs so paths aren't wiped
-        const merged: CategoryConfig[] = [...categoryConfigs.value];
-        serverConfigs.forEach((sc) => {
-          const found = merged.find((c) => c.name === sc.name);
-          if (!found) {
-            merged.push({ name: sc.name, paths: Array.isArray(sc.paths) ? [...sc.paths] : [] });
-          } else {
-            if (Array.isArray(sc.paths)) {
-              sc.paths.forEach((p) => {
-                if (p && !found.paths.includes(p)) {
-                  found.paths.push(p);
-                }
-              });
-            }
-          }
-        });
-        categoryConfigs.value = merged;
-        safeStorage.setJSON('torrenta_category_configs', merged);
+    // 3. Sidebar
+    if (data.sidebar) {
+      if (Array.isArray(data.sidebar.order)) {
+        sidebarOrder.value = data.sidebar.order;
+        safeStorage.setJSON('torrenta_sidebar_sections_order', data.sidebar.order);
       }
+      if (Array.isArray(data.sidebar.hidden)) {
+        sidebarHidden.value = data.sidebar.hidden;
+        safeStorage.setJSON('torrenta_sidebar_sections_hidden', data.sidebar.hidden);
+      }
+      if (data.sidebar.collapsed && typeof data.sidebar.collapsed === 'object') {
+        sidebarCollapsed.value = { ...sidebarCollapsed.value, ...data.sidebar.collapsed };
+        safeStorage.setJSON('torrenta_sidebar_collapsed', sidebarCollapsed.value);
+      }
+      if (typeof data.sidebar.isCollapsed === 'boolean') {
+        isSidebarCollapsed.value = data.sidebar.isCollapsed;
+        safeStorage.setItem('torrenta_sidebar_collapsed_overall', String(data.sidebar.isCollapsed));
+      }
+    }
 
-      // 3. Sidebar
-      if (data.sidebar) {
-        if (Array.isArray(data.sidebar.order)) {
-          sidebarOrder.value = data.sidebar.order;
-          safeStorage.setJSON('torrenta_sidebar_sections_order', data.sidebar.order);
-        }
-        if (Array.isArray(data.sidebar.hidden)) {
-          sidebarHidden.value = data.sidebar.hidden;
-          safeStorage.setJSON('torrenta_sidebar_sections_hidden', data.sidebar.hidden);
-        }
-        if (data.sidebar.collapsed && typeof data.sidebar.collapsed === 'object') {
-          sidebarCollapsed.value = { ...sidebarCollapsed.value, ...data.sidebar.collapsed };
-          safeStorage.setJSON('torrenta_sidebar_collapsed', sidebarCollapsed.value);
-        }
-        if (typeof data.sidebar.isCollapsed === 'boolean') {
-          isSidebarCollapsed.value = data.sidebar.isCollapsed;
-          safeStorage.setItem('torrenta_sidebar_collapsed_overall', String(data.sidebar.isCollapsed));
-        }
+    // 4. Task defaults
+    if (data.task_defaults) {
+      const td = data.task_defaults;
+      if (typeof td.defaultCategory === 'string') {
+        defaultCategory.value = td.defaultCategory;
+        safeStorage.setItem('torrenta_default_category', td.defaultCategory);
       }
+      if (typeof td.addToTopOfQueue === 'boolean') {
+        addToTopOfQueue.value = td.addToTopOfQueue;
+        safeStorage.setItem('torrenta_add_to_top_of_queue', String(td.addToTopOfQueue));
+      }
+      if (typeof td.doNotStart === 'boolean') {
+        doNotStart.value = td.doNotStart;
+        safeStorage.setItem('torrenta_do_not_start', String(td.doNotStart));
+      }
+      if (typeof td.mergeDuplicateTrackers === 'boolean') {
+        mergeDuplicateTrackers.value = td.mergeDuplicateTrackers;
+        safeStorage.setItem('torrenta_merge_duplicate_trackers', String(td.mergeDuplicateTrackers));
+      }
+      if (typeof td.askBeforeMergeTrackers === 'boolean') {
+        askBeforeMergeTrackers.value = td.askBeforeMergeTrackers;
+        safeStorage.setItem('torrenta_ask_before_merge_trackers', String(td.askBeforeMergeTrackers));
+      }
+      if (typeof td.skipChecking === 'boolean') {
+        skipChecking.value = td.skipChecking;
+        safeStorage.setItem('torrenta_skip_checking', String(td.skipChecking));
+      }
+      if (typeof td.autoTMM === 'boolean') {
+        autoTMM.value = td.autoTMM;
+        safeStorage.setItem('torrenta_auto_tmm', String(td.autoTMM));
+      }
+      if (typeof td.contentLayout === 'string') {
+        contentLayout.value = td.contentLayout;
+        safeStorage.setItem('torrenta_content_layout', td.contentLayout);
+      }
+      if (typeof td.stopCondition === 'string') {
+        stopCondition.value = td.stopCondition;
+        safeStorage.setItem('torrenta_stop_condition', td.stopCondition);
+      }
+      if (typeof td.forced === 'boolean') {
+        forced.value = td.forced;
+        safeStorage.setItem('torrenta_forced', String(td.forced));
+      }
+      if (typeof td.useDownloadPath === 'boolean') {
+        useDownloadPath.value = td.useDownloadPath;
+        safeStorage.setItem('torrenta_use_download_path', String(td.useDownloadPath));
+      }
+      if (typeof td.downloadPath === 'string') {
+        downloadPath.value = td.downloadPath;
+        safeStorage.setItem('torrenta_download_path', td.downloadPath);
+      }
+      if (typeof td.autoDeleteMode === 'number') {
+        autoDeleteMode.value = td.autoDeleteMode;
+        safeStorage.setItem('torrenta_auto_delete_mode', String(td.autoDeleteMode));
+      }
+    }
 
-      // 4. Task defaults
-      if (data.task_defaults) {
-        const td = data.task_defaults;
-        if (typeof td.defaultCategory === 'string') {
-          defaultCategory.value = td.defaultCategory;
-          safeStorage.setItem('torrenta_default_category', td.defaultCategory);
-        }
-        if (typeof td.addToTopOfQueue === 'boolean') {
-          addToTopOfQueue.value = td.addToTopOfQueue;
-          safeStorage.setItem('torrenta_add_to_top_of_queue', String(td.addToTopOfQueue));
-        }
-        if (typeof td.doNotStart === 'boolean') {
-          doNotStart.value = td.doNotStart;
-          safeStorage.setItem('torrenta_do_not_start', String(td.doNotStart));
-        }
-        if (typeof td.mergeDuplicateTrackers === 'boolean') {
-          mergeDuplicateTrackers.value = td.mergeDuplicateTrackers;
-          safeStorage.setItem('torrenta_merge_duplicate_trackers', String(td.mergeDuplicateTrackers));
-        }
-        if (typeof td.askBeforeMergeTrackers === 'boolean') {
-          askBeforeMergeTrackers.value = td.askBeforeMergeTrackers;
-          safeStorage.setItem('torrenta_ask_before_merge_trackers', String(td.askBeforeMergeTrackers));
-        }
-        if (typeof td.skipChecking === 'boolean') {
-          skipChecking.value = td.skipChecking;
-          safeStorage.setItem('torrenta_skip_checking', String(td.skipChecking));
-        }
-        if (typeof td.autoTMM === 'boolean') {
-          autoTMM.value = td.autoTMM;
-          safeStorage.setItem('torrenta_auto_tmm', String(td.autoTMM));
-        }
-        if (typeof td.contentLayout === 'string') {
-          contentLayout.value = td.contentLayout;
-          safeStorage.setItem('torrenta_content_layout', td.contentLayout);
-        }
-        if (typeof td.stopCondition === 'string') {
-          stopCondition.value = td.stopCondition;
-          safeStorage.setItem('torrenta_stop_condition', td.stopCondition);
-        }
-        if (typeof td.forced === 'boolean') {
-          forced.value = td.forced;
-          safeStorage.setItem('torrenta_forced', String(td.forced));
-        }
-        if (typeof td.useDownloadPath === 'boolean') {
-          useDownloadPath.value = td.useDownloadPath;
-          safeStorage.setItem('torrenta_use_download_path', String(td.useDownloadPath));
-        }
-        if (typeof td.downloadPath === 'string') {
-          downloadPath.value = td.downloadPath;
-          safeStorage.setItem('torrenta_download_path', td.downloadPath);
-        }
-        if (typeof td.autoDeleteMode === 'number') {
-          autoDeleteMode.value = td.autoDeleteMode;
-          safeStorage.setItem('torrenta_auto_delete_mode', String(td.autoDeleteMode));
-        }
+    // 5. Connection
+    if (data.connection && !dockerLogin) {
+      if (data.connection.url && !url.value) {
+        url.value = data.connection.url;
+        safeStorage.setItem('torrenta_url', data.connection.url);
       }
-
-      // 5. Connection
-      if (data.connection && !dockerLogin) {
-        if (data.connection.url && !url.value) {
-          url.value = data.connection.url;
-          safeStorage.setItem('torrenta_url', data.connection.url);
-        }
-        if (data.connection.username && !username.value) {
-          username.value = data.connection.username;
-          safeStorage.setItem('torrenta_username', data.connection.username);
-        }
-        if (data.connection.driverType && !driverType.value) {
-          driverType.value = data.connection.driverType;
-          safeStorage.setItem('torrenta_driver_type', data.connection.driverType);
-        }
+      if (data.connection.username && !username.value) {
+        username.value = data.connection.username;
+        safeStorage.setItem('torrenta_username', data.connection.username);
       }
-    } catch (err) {
-      // Non-blocking fallback to local storage
+      if (data.connection.driverType && !driverType.value) {
+        driverType.value = data.connection.driverType;
+        safeStorage.setItem('torrenta_driver_type', data.connection.driverType);
+      }
     }
   }
 
@@ -394,12 +383,13 @@ export const useAppStore = defineStore('appStore', () => {
     });
 
     const beforeCount = categoryConfigs.value.length;
-    categoryConfigs.value = categoryConfigs.value.filter((c) => serverNames.includes(c.name));
+    // qBittorrent only knows one savePath. Missing entries cannot revoke local bindings.
+    categoryConfigs.value = categoryConfigs.value.filter((c) => c.paths.length > 0 || serverNames.includes(c.name));
     if (categoryConfigs.value.length !== beforeCount) {
       changed = true;
     }
 
-    if (defaultCategory.value && !serverNames.includes(defaultCategory.value)) {
+    if (defaultCategory.value && !categoryConfigs.value.some(c => c.name === defaultCategory.value)) {
       defaultCategory.value = '';
       safeStorage.setItem('torrenta_default_category', '');
       changed = true;
@@ -589,7 +579,7 @@ export const useAppStore = defineStore('appStore', () => {
   }
 
   // Initialize theme on mount
-  setTheme(theme.value);
+  if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', theme.value);
 
   // Clean up mock categories on boot if simulation mode is disabled
   if (!simulationMode.value) {
@@ -599,13 +589,8 @@ export const useAppStore = defineStore('appStore', () => {
       (c) => !(mockCats.includes(c.name) && c.paths.length === 0)
     );
     if (categoryConfigs.value.length !== beforeCount) {
-      saveCategoryConfigs();
+      safeStorage.setJSON('torrenta_category_configs', categoryConfigs.value);
     }
-  }
-
-  // Hydrate persistent settings from server on boot
-  if (typeof window !== 'undefined' && !usesDirectLogin() && !usesFnOSGateway()) {
-    loadServerSettings();
   }
 
   return {
@@ -637,6 +622,7 @@ export const useAppStore = defineStore('appStore', () => {
     toggleHideSpeedCard,
     loadServerSettings,
     persistSettingsToServer,
+    resetSettingsSync,
     scheduleServerSync,
     setSimulationMode,
     setSimulatedCount,

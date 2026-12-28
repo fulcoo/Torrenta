@@ -1,12 +1,12 @@
-import { api } from '../api';
+import { api, createConnectionProbe } from '../api';
 import type { DownloaderAdapter, AddTorrentOptions } from './interface';
 import type { UnifiedTorrent, GlobalState, TorrentProperties, TorrentTracker } from '@/models/torrent';
 import { safeStorage } from '@/utils/storage';
 
 export class QBittorrentAdapter implements DownloaderAdapter {
-  async connect(url: string, username?: string, password?: string): Promise<boolean> {
-    // Write configuration to localStorage immediately so that the api interceptor pick up the URL
-    safeStorage.setJSON('torrenta_app_config', { url, username });
+  async connect(url: string, username?: string, password?: string, testOnly = false): Promise<boolean> {
+    const client = testOnly ? createConnectionProbe(url) : api;
+    if (!testOnly) safeStorage.setJSON('torrenta_app_config', { url, username });
 
     try {
       if (username || password) {
@@ -15,7 +15,7 @@ export class QBittorrentAdapter implements DownloaderAdapter {
         if (password) params.append('password', password);
 
         // Attempt login
-        const loginRes = await api.post('/auth/login', params, {
+        const loginRes = await client.post('/auth/login', params, {
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
           },
@@ -27,11 +27,10 @@ export class QBittorrentAdapter implements DownloaderAdapter {
       }
 
       // Verify connection by calling transfer/info or sync/maindata
-      await api.get('/transfer/info');
+      await client.get('/transfer/info');
       return true;
     } catch (err: any) {
       console.error('Failed to connect to qBittorrent WebUI:', err);
-      // Clean config on failure so we don't lock ourselves in a bad state
       throw err;
     }
   }
@@ -39,11 +38,10 @@ export class QBittorrentAdapter implements DownloaderAdapter {
   async getTorrents(): Promise<UnifiedTorrent[]> {
     try {
       const response = await api.get<any[]>('/torrents/info');
-      if (!response || !Array.isArray(response.data)) {
-        return [];
+      if (!Array.isArray(response?.data) || response.data.some(t => !t || typeof t.hash !== 'string')) {
+        throw new Error('Invalid torrent list');
       }
       return response.data
-        .filter((t) => t && typeof t === 'object')
         .map((t) => ({
           id: t.hash,
           name: t.name,
@@ -70,7 +68,7 @@ export class QBittorrentAdapter implements DownloaderAdapter {
         }));
     } catch (err) {
       console.error('Failed to get qBittorrent torrents:', err);
-      return [];
+      throw err;
     }
   }
 
@@ -110,14 +108,7 @@ export class QBittorrentAdapter implements DownloaderAdapter {
         };
       } catch (fallbackErr) {
         console.error('Fallback /transfer/info failed:', fallbackErr);
-        return {
-          globalDownloadSpeed: 0,
-          globalUploadSpeed: 0,
-          dlInfoData: 0,
-          upInfoData: 0,
-          freeSpaceOnDisk: 0,
-          allTorrentsCount: 0,
-        };
+        throw fallbackErr;
       }
     }
   }
@@ -425,10 +416,11 @@ export class QBittorrentAdapter implements DownloaderAdapter {
   async getTags(): Promise<string[]> {
     try {
       const res = await api.get('/torrents/tags');
-      return Array.isArray(res.data) ? res.data : [];
+      if (!Array.isArray(res.data)) throw new Error('Invalid tag list');
+      return res.data;
     } catch (err) {
       console.error('Failed to get tags from qBittorrent:', err);
-      return [];
+      throw err;
     }
   }
 
@@ -550,10 +542,15 @@ export class QBittorrentAdapter implements DownloaderAdapter {
   async getCategories(): Promise<Record<string, any>> {
     try {
       const response = await api.get<Record<string, any>>('/torrents/categories');
-      return response.data || {};
+      const data = response.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data) ||
+          Object.values(data).some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+        throw new Error('Invalid category map');
+      }
+      return data;
     } catch (err) {
       console.error('Failed to get qBittorrent categories:', err);
-      return {};
+      throw err;
     }
   }
 

@@ -106,6 +106,15 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.request('torrenta-autologin', 'POST'), (204, b''))
         self.assertEqual(self.request('v2/app/version')[0], 200)
 
+    def test_bad_settings_are_distinct_from_first_use(self):
+        self.assertEqual(self.request('torrenta-session', 'POST', self.credentials)[0], 200)
+        for raw in ('', '{', '[]'):
+            self.settings.write_text(raw)
+            self.assertEqual(self.request('user-settings')[0], 503)
+            self.assertEqual(self.settings.read_text(), raw)
+        self.settings.unlink()
+        self.assertEqual(self.request('user-settings'), (200, b'{}'))
+
     def test_filters_legacy_settings_and_writes(self):
         legacy = {'security': {'authPassword': 'test-secret', 'authEnabled': True}}
         self.settings.write_text(json.dumps(legacy))
