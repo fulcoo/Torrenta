@@ -1,5 +1,7 @@
+import { ptZh, ptEn } from './pt';
 export const translations: Record<string, any> = {
   zh: {
+    pt: ptZh,
     common: {
       cancel: '取消',
       remove: '删除',
@@ -134,6 +136,8 @@ export const translations: Record<string, any> = {
       manualPathPlaceholder: '例如: /downloads/unclassified，或留空使用默认路径',
       unclassifiedTip: '此种子将被标记为“未分类”。',
       startPaused: '添加后暂停',
+      addToTopOfQueue: '添加到队列顶部',
+      addToTopOfQueueDesc: '新添加的种子将优先排队，放置在下载队列的首位。',
       skipChecking: '跳过哈希校验',
       sequentialDownload: '顺序下载',
       firstLastPiece: '首尾分片先下载',
@@ -604,6 +608,7 @@ export const translations: Record<string, any> = {
     }
   },
   en: {
+    pt: ptEn,
     common: {
       cancel: 'Cancel',
       remove: 'Remove',
@@ -738,6 +743,8 @@ export const translations: Record<string, any> = {
       manualPathPlaceholder: 'e.g. /downloads/unclassified or leave blank for default',
       unclassifiedTip: 'This torrent will be marked as "Unclassified".',
       startPaused: 'Start Paused',
+      addToTopOfQueue: 'Add to top of queue',
+      addToTopOfQueueDesc: 'Newly added torrents will be prioritized and placed at the top of the download queue.',
       skipChecking: 'Skip Hash Check',
       sequentialDownload: 'Sequential Download',
       firstLastPiece: 'First/Last Piece First',

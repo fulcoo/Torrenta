@@ -16,6 +16,7 @@ export interface UnifiedTorrent {
   num_peers_total?: number;
   uploaded?: number;
   tracker?: string;
+  ptProtected?: boolean;
   added_on?: number;
   completion_on?: number;
   savepath?: string;

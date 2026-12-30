@@ -32,6 +32,11 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import socketserver
 
+if __package__:
+    from .pt import routes as pt, redaction
+else:
+    from pt import routes as pt, redaction
+
 # Configure stdout / stderr for Windows/Linux
 try:
     if hasattr(sys.stdout, 'reconfigure'):
@@ -367,6 +372,8 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        if self.get_app_path(self.path).startswith('/api/pt/'):
+            return pt.handle(self, DATA_DIR, QBITTORRENT_URL)
         clean_p = self.get_app_path(self.path).partition('?')[0]
 
         # 1. fnOS 用户身份感知
@@ -423,6 +430,8 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.get_app_path(self.path).startswith('/api/pt/'):
+            return pt.handle(self, DATA_DIR, QBITTORRENT_URL)
         clean_p = self.get_app_path(self.path).partition('?')[0]
 
         if clean_p == '/api/torrenta-autologin':
@@ -564,12 +573,16 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_PUT(self):
+        if self.get_app_path(self.path).startswith('/api/pt/'):
+            return pt.handle(self, DATA_DIR, QBITTORRENT_URL)
         if self.is_qb_api_request():
             self._proxy_request('PUT')
             return
         self.send_error(404)
 
     def do_DELETE(self):
+        if self.get_app_path(self.path).startswith('/api/pt/'):
+            return pt.handle(self, DATA_DIR, QBITTORRENT_URL)
         if self.is_qb_api_request():
             self._proxy_request('DELETE')
             return
@@ -589,6 +602,36 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
                 return tuple(value for name, value in response.getheaders()
                              if name.lower() == 'set-cookie' and QB_COOKIE_NAME.fullmatch(value.partition('=')[0]))
 
+    def qb_cookie(self):
+        cookies = []
+        for header in self.headers.get_all('Cookie', []):
+            for pair in header.split(';'):
+                name, separator, value = pair.strip().partition('=')
+                if separator and name.startswith(self.qb_cookie_prefix):
+                    key = name[len(self.qb_cookie_prefix):]
+                    if QB_COOKIE_NAME.fullmatch(key):
+                        cookies.append(f'{key}={value}')
+        return '; '.join(cookies)
+
+    def pt_qb(self, endpoint, body=None, boundary=None):
+        if self.direct:
+            with self.server.session_lock:
+                active = self.server.sessions.get(self.session_token)
+            if not active or active['expiresAt'] <= time.time() * 1000:
+                raise pt.Error('expired')
+        origin = f'{parsed_qb.scheme}://{QBITTORRENT_HOST}'
+        headers = {'Host': QBITTORRENT_HOST, 'Origin': origin, 'Referer': origin + '/',
+                   'Cookie': self.qb_cookie()}
+        if boundary:
+            headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
+        conn = HTTPSConnection if parsed_qb.scheme == 'https' else HTTPConnection
+        with closing(conn(parsed_qb.hostname, parsed_qb.port, timeout=20)) as qb:
+            qb.request('POST' if body else 'GET', parsed_qb.path.rstrip('/') + '/api/v2/' + endpoint, body, headers)
+            with qb.getresponse() as response:
+                if response.status != 200:
+                    raise pt.Error('qb')
+                return response.read()
+
     def _proxy_request(self, method):
         target_url = f"{QBITTORRENT_URL}{self.get_app_path(self.path)}"
         req_body = None
@@ -599,6 +642,13 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
             except Exception:
                 pass
 
+        try:
+            protection = redaction.policy(pt.target_file(DATA_DIR, QBITTORRENT_URL),
+                                          self.get_app_path(self.path), req_body)
+            if protection and protection[0] == 'deny':
+                return self.send_error(403)
+        except (OSError, ValueError):
+            return self.send_error(503)
         req = urllib.request.Request(target_url, data=req_body, method=method)
 
         # 过滤代理头 (NPM/网关传入的 x-forwarded-* 会导致 qBittorrent 触发 Host 校验报 401)
@@ -608,19 +658,14 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
         }
         if self.qb_cookie_prefix:
             blocked_headers.update(('cookie', 'authorization'))
-            qb_cookies = []
-            for cookie_header in self.headers.get_all('Cookie', []):
-                for cookie in cookie_header.split(';'):
-                    name, separator, value = cookie.strip().partition('=')
-                    if separator and name.startswith(self.qb_cookie_prefix):
-                        qb_name = name[len(self.qb_cookie_prefix):]
-                        if QB_COOKIE_NAME.fullmatch(qb_name):
-                            qb_cookies.append(f'{qb_name}={value}')
-            if qb_cookies:
-                req.add_header('Cookie', '; '.join(qb_cookies))
+            cookies = self.qb_cookie()
+            if cookies:
+                req.add_header('Cookie', cookies)
 
         for k, v in self.headers.items():
             k_low = k.lower()
+            if protection and k_low in ('accept-encoding', 'range'):
+                continue
             if k_low in blocked_headers or k_low.startswith('x-forwarded-'):
                 continue
             if self.qb_cookie_prefix and k_low.startswith('x-trim-'):
@@ -635,6 +680,14 @@ class SafeTorrentaHandler(SimpleHTTPRequestHandler):
 
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
+                if protection:
+                    payload = redaction.redact(resp.read(), protection)
+                    self.send_response(resp.status)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 self.send_response(resp.status)
                 self.send_proxy_headers(resp.getheaders())
                 self.end_headers()

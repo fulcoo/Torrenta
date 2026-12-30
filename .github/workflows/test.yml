@@ -32,3 +32,6 @@ jobs:
 
       - name: Run Tests
         run: npm run test
+
+      - name: Run Python proxy and PT tests
+        run: python3 -m unittest discover -s scripts/tests

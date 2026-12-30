@@ -113,6 +113,15 @@
             <ShieldCheckIcon class="h-4 w-4" /> {{ t('settings.tabSecurity') }}
           </button>
           <button
+            v-if="ptEnabled"
+            type="button"
+            @click="selectTab('pt')"
+            class="btn btn-sm justify-start gap-2.5 rounded-xl font-bold w-full border-none shadow-none text-left h-10 animate-fadeIn"
+            :class="activeTab === 'pt' ? 'bg-primary text-primary-content hover:bg-primary/95' : 'bg-transparent hover:bg-base-content/10'"
+          >
+            <RadioTowerIcon class="h-4 w-4" /> {{ t('pt.sites') }}
+          </button>
+          <button
             v-if="isDev"
             type="button"
             @click="selectTab('simulation')"
@@ -127,6 +136,7 @@
       <!-- Right Content Panels -->
       <main class="md:col-span-4 flex flex-col gap-3.5 sm:gap-6">
         <!-- 1. General Panel (Language first, Theme second) -->
+        <SiteSettings v-if="ptEnabled && activeTab === 'pt'" />
         <div v-if="activeTab === 'general'" class="card glassmorphic shadow-xl rounded-xl sm:rounded-2xl border border-base-content/10 p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-6 animate-fadeIn">
           <!-- UI Language Switcher -->
           <div class="relative z-20 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 pb-3.5 sm:pb-6 border-b border-base-content/10">
@@ -2663,6 +2673,10 @@
 </template>
 
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue';
+const SiteSettings = defineAsyncComponent(() => import('@/components/pt/SiteSettings.vue'));
+import { RadioTowerIcon } from 'lucide-vue-next';
+const ptEnabled = ['docker', 'fpk-direct', 'fpk-gateway'].includes(import.meta.env.MODE);
 import { ref, reactive, onMounted, onUnmounted, computed, nextTick, watch } from 'vue';
 import { useAppStore } from '@/stores/app';
 import { useAuthStore } from '@/stores/auth';
@@ -2751,7 +2765,7 @@ const testStatus = ref<'idle' | 'testing' | 'success' | 'error'>('idle');
 const errorLog = ref<string | null>(null);
 
 // Read initial tab from hash query (e.g. #/settings?tab=download)
-function getInitialTab(): 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'simulation' {
+function getInitialTab(): 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'pt' | 'simulation' {
   const hash = window.location.hash; // e.g. "#/settings?tab=download"
   const queryStart = hash.indexOf('?');
   if (queryStart !== -1) {
@@ -2762,6 +2776,7 @@ function getInitialTab(): 'general' | 'download' | 'speed' | 'connection' | 'bit
       tab === 'speed' ||
       tab === 'connection' ||
       tab === 'bittorrent' ||
+      (tab === 'pt' && ptEnabled) ||
       tab === 'security' ||
       (tab === 'simulation' && isDev) ||
       tab === 'general'
@@ -2772,10 +2787,10 @@ function getInitialTab(): 'general' | 'download' | 'speed' | 'connection' | 'bit
   return 'general';
 }
 
-const activeTab = ref<'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'simulation'>(getInitialTab());
+const activeTab = ref<'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'pt' | 'simulation'>(getInitialTab());
 const showMobileMenu = ref(false);
 
-function selectTab(tab: 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'simulation') {
+function selectTab(tab: 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'pt' | 'simulation') {
   if (tab === 'simulation' && !isDev) {
     activeTab.value = 'general';
   } else {
@@ -2784,13 +2799,14 @@ function selectTab(tab: 'general' | 'download' | 'speed' | 'connection' | 'bitto
   showMobileMenu.value = false;
 }
 
-function getTabLabel(tab: 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'simulation') {
+function getTabLabel(tab: 'general' | 'download' | 'speed' | 'connection' | 'bittorrent' | 'security' | 'pt' | 'simulation') {
   switch (tab) {
     case 'general': return t('settings.tabGeneral');
     case 'download': return t('settings.tabDownload');
     case 'speed': return t('settings.tabSpeed');
     case 'connection': return t('settings.tabConnection');
     case 'bittorrent': return t('settings.tabBitTorrent');
+    case 'pt': return t('pt.sites');
     case 'security': return t('settings.tabSecurity');
     case 'simulation': return t('settings.tabSimulation');
     default: return '';

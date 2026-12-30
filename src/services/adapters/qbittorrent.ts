@@ -59,6 +59,7 @@ export class QBittorrentAdapter implements DownloaderAdapter {
           num_peers: t.num_leechs || 0,
           num_peers_total: t.num_incomplete || 0,
           uploaded: t.uploaded || 0,
+          ptProtected: t.ptProtected,
           tracker: t.tracker || '',
           added_on: t.added_on || 0,
           completion_on: t.completion_on || 0,

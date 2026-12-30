@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+data
+secrets
+.env*
+**/__pycache__
+release
+fpk_src
+bin

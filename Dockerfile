@@ -14,6 +14,7 @@ WORKDIR /app
 COPY --from=build-stage /app/dist/public /app/ui
 # Copy server script
 COPY scripts/server.py /app/server.py
+COPY scripts/pt /app/pt
 
 # Default environment variables
 ENV SERVICE_PORT=80

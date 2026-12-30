@@ -1,5 +1,7 @@
 # 🚀 Torrenta - 高颜值 qBittorrent WebUI 客户端
 
+**[PT 资源搜索配置与使用](doc/pt_search_zh.md)** · Jackett 多站搜索、电影和剧集分组、分类预选与确认下载。
+
 <div align="center">
   <img src="torrenta.png" alt="Torrenta Preview" width="800" style="border-radius: 12px; margin: 16px 0;" />
   <p><b>高颜值、响应式、轻量级的 qBittorrent WebUI 客户端</b></p>
@@ -139,6 +141,22 @@ docker run -d \
 4. 刷新网页即可。
 
 ---
+
+## FPK 升版打包
+
+先安装 Node.js、Python 3.9+ 和 Pillow，并执行 `npm ci`。在项目根目录运行：
+
+```powershell
+.\release_fpk.ps1                     # 交互选择版本
+.\release_fpk.ps1 -Yes -DryRun        # 预演默认 patch，不写文件
+.\release_fpk.ps1 -Yes                # 补丁升版并打包
+.\release_fpk.ps1 -Bump minor         # 次版本，也支持 major、patch
+.\release_fpk.ps1 -Version 1.0.0      # 指定版本
+```
+
+Linux / fnOS 可用 `sh release_fpk.sh --bump patch`，跨平台也可用 `npm run release:fpk -- --yes`。只升版加 `-BumpOnly`，只打包用 `npm run build:fpk`。版本不一致时可用 `-ForceSync` 以 package.json 为准。默认拒绝降版或同版，必要时用 `-AllowNonIncreasing`。构建失败自动恢复版本文件，除非指定 `-NoRollback`。
+
+安装包和 SHA256 校验文件保存在 release 目录，同时更新 torrenta.fpk。脚本不提交 Git 或推送标签。
 
 ## 🔄 自动更新 (Auto Updates)
 

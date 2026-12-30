@@ -720,36 +720,8 @@
               </div>
             </div>
 
-            <!-- Category selection -->
-            <div class="form-control w-full">
-              <label class="label font-bold text-xs uppercase opacity-75">{{ t('dashboard.category') }}</label>
-              <CustomSelect v-model="addForm.category" :options="addCategoryOptions" />
-            </div>
-
-            <!-- Save Path Directory selection (Conditional based on Category) -->
-            <!-- 1. Category selected and has paths: show custom select -->
-            <div v-if="addForm.category && categoryPathsOptions.length > 0" class="form-control w-full">
-              <label class="label font-bold text-xs uppercase opacity-75">{{ t('dashboard.savePath') }}</label>
-              <CustomSelect v-model="addForm.savepath" :options="categoryPathsOptions" :disabled="addForm.autoTMM" />
-            </div>
-
-            <!-- 2. Category selected but has NO paths: show info block -->
-            <div v-else-if="addForm.category && categoryPathsOptions.length === 0" class="p-3.5 bg-warning/10 border border-warning/20 rounded-xl text-xs text-warning leading-snug animate-fadeIn text-left">
-              {{ t('dashboard.noPathConfigured') }}
-            </div>
-
-            <!-- 3. No Category selected (Unclassified): show text input for manual entry -->
-            <div v-else class="form-control w-full animate-fadeIn">
-              <label class="label font-bold text-xs uppercase opacity-75">{{ t('dashboard.manualPath') }}</label>
-              <input
-                v-model="addForm.savepath"
-                type="text"
-                :disabled="addForm.autoTMM"
-                :placeholder="t('dashboard.manualPathPlaceholder')"
-                class="input input-bordered w-full rounded-xl bg-base-200 focus:outline-none focus:border-primary text-sm h-10 min-h-[40px] px-3 border border-base-content/10 disabled:opacity-50"
-              />
-              <p class="text-[10px] opacity-50 mt-1">{{ t('dashboard.unclassifiedTip') }}</p>
-            </div>
+            <DownloadDestination v-model:category="addForm.category" v-model:savepath="addForm.savepath"
+              :auto-t-m-m="addForm.autoTMM" :add-category-options="addCategoryOptions" :category-paths-options="categoryPathsOptions" />
 
             <!-- Extra checkboxes (Grid) -->
             <div class="grid grid-cols-2 gap-x-4 gap-y-2 mt-2">
@@ -1322,6 +1294,7 @@ import SpeedChart from '@/components/SpeedChart.vue';
 import FilterSidebar from '@/components/FilterSidebar.vue';
 import TorrentCard from '@/components/TorrentCard.vue';
 import TorrentFileTree from '@/components/TorrentFileTree.vue';
+import DownloadDestination from '@/components/DownloadDestination.vue';
 import EditTrackerModal from '@/components/EditTrackerModal.vue';
 import TorrentTrackerInfo from '@/components/TorrentTrackerInfo.vue';
 import { useAddQueue, splitDuplicates, submitBatch } from '@/utils/addQueue';
@@ -1570,6 +1543,7 @@ const duplicateNamesString = computed(() => {
 
 async function mergeTrackersForDuplicates(duplicates: any[]) {
   for (const item of duplicates) {
+    if (torrentStore.torrents.some(t => t.ptProtected && t.id === item.infoHash)) continue;
     if (item.trackers && item.trackers.length > 0) {
       const trackersToMerge = item.trackers.map((url: string, idx: number) => ({ url, tier: idx }));
       if (!await torrentStore.saveTorrentTrackers([item.infoHash.toLowerCase()], trackersToMerge, 'append')) {
@@ -2202,6 +2176,10 @@ function openEditTrackerModal(torrent: UnifiedTorrent) {
   const targetIds = selectedIds.value.includes(torrent.id)
     ? [...selectedIds.value]
     : [torrent.id];
+  if (torrentStore.torrents.some(t => t.ptProtected && targetIds.includes(t.id))) {
+    showToast(t('pt.protection'), 'error');
+    return;
+  }
   editTrackerTargetIds.value = targetIds;
   showEditTrackerModal.value = true;
 }

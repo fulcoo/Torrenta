@@ -306,7 +306,7 @@ def verify_fpk(fpk_path: str):
     print("=" * 65)
 
 
-def main():
+def main(release_dir=RELEASE_DIR):
     print("=" * 65)
     print("🚀 使用官方 fnpack 构建 Torrenta 飞牛私有云 (fnOS) FPK 安装包")
     print(f"📌 网关入口: {GATEWAY_PREFIX}/ | 默认 qBittorrent 端口: {DEFAULT_QB_PORT}")
@@ -421,6 +421,10 @@ def main():
     # 复制 auto_config_qb.sh 自动化配置脚本
     shutil.copyfile(os.path.join(ROOT_DIR, "scripts", "auto_config_qb.sh"), os.path.join(FPK_SRC_DIR, "auto_config_qb.sh"))
     shutil.copyfile(os.path.join(ROOT_DIR, "scripts", "auto_config_qb.sh"), os.path.join(app_dir, "auto_config_qb.sh"))
+
+    for dest in (FPK_SRC_DIR, app_dir):
+        shutil.copytree(os.path.join(ROOT_DIR, "scripts", "pt"), os.path.join(dest, "pt"),
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     # 4.4 组装 wizard 安装向导 (严格遵循飞牛 fnOS 官方规范)
     wizard_dir = os.path.join(FPK_SRC_DIR, "wizard")
@@ -882,12 +886,12 @@ exit 0
 
     # 5. 构建 .fpk 安装包
     print("🗜️  步骤 4/4: 构建 .fpk 安装包...")
-    os.makedirs(RELEASE_DIR, exist_ok=True)
-    dest_fpk = os.path.join(RELEASE_DIR, "torrenta.fpk")
+    os.makedirs(release_dir, exist_ok=True)
+    dest_fpk = os.path.join(release_dir, "torrenta.fpk")
     
     # 优先使用官方 fnpack 打包工具
     fnpack_bin = ensure_fnpack()
-    with tempfile.TemporaryDirectory(dir=RELEASE_DIR, prefix="fpk-build-") as staging_dir:
+    with tempfile.TemporaryDirectory(dir=release_dir, prefix="fpk-build-") as staging_dir:
         staged_fpk = None
         if fnpack_bin:
             print(f"📦 调用官方 fnpack 工具 [{fnpack_bin}]...")
@@ -922,6 +926,9 @@ exit 0
     print(f"🎉 Torrenta {app_version} FPK: {dest_fpk} ({file_size_kb:.2f} KB)")
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default=RELEASE_DIR)
+    main(parser.parse_args().output_dir)
 
 

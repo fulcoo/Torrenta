@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { defineAsyncComponent, ref, computed, onMounted, onUnmounted } from 'vue';
 import { useAppStore } from '@/stores/app';
 import { useTorrentStore } from '@/stores/torrent';
 import { useAuthStore } from '@/stores/auth';
 import { DIRECT_SESSION_EXPIRED } from '@/services/api';
 import { useI18n } from '@/i18n/useI18n';
+import { usesDirectLogin, usesFnOSGateway } from '@/services/api';
+const ResourceSearch = defineAsyncComponent(() => import('@/views/ResourceSearch.vue'));
+const ptEnabled = usesDirectLogin() || usesFnOSGateway();
 import Dashboard from '@/views/Dashboard.vue';
 import Settings from '@/views/Settings.vue';
 import LoginModal from '@/components/LoginModal.vue';
@@ -93,6 +96,7 @@ onUnmounted(() => {
 const routes: Record<string, any> = {
   '/': Dashboard,
   '/settings': Settings,
+  ...(ptEnabled ? { '/search': ResourceSearch } : {}),
 };
 
 const currentView = computed(() => {
@@ -158,7 +162,7 @@ const isSettings = computed(() => {
             <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-primary to-secondary flex items-center justify-center text-white shadow-lg shadow-primary/20 group-hover:scale-105 duration-200">
               <ActivityIcon class="h-5 w-5" />
             </div>
-            <span class="text-lg font-black tracking-wider bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
+            <span class="hidden sm:inline text-lg font-black tracking-wider bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent">
               TORRENTA
             </span>
           </a>
@@ -216,6 +220,10 @@ const isSettings = computed(() => {
             <span class="hidden sm:inline">{{ t('nav.dashboard') }}</span>
           </a>
 
+          <a v-if="ptEnabled" href="#/search" class="btn btn-ghost btn-sm rounded-xl gap-1.5 text-xs font-bold"
+             :title="t('pt.search')" :class="currentView === ResourceSearch ? 'bg-base-content/5 text-primary' : 'opacity-70'">
+            <SearchIcon class="h-4 w-4" /><span class="hidden sm:inline">{{ t('pt.search') }}</span>
+          </a>
           <a
             href="#/settings"
             class="btn btn-ghost btn-sm rounded-xl gap-1.5 text-xs font-bold"

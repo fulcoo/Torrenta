@@ -1,5 +1,7 @@
 # 🚀 Torrenta - Beautiful WebUI for qBittorrent
 
+**[PT resource search](doc/pt_search_zh.md)** · In Docker or fnOS, open Settings → PT sites. Configure Jackett and optionally a TMDB read token, import indexers and verify the original category labels. Review each destination before confirming downloads. Static WebUI builds do not include the PT backend.
+
 <div align="center">
   <img src="torrenta.png" alt="Torrenta Preview" width="800" style="border-radius: 12px; margin: 16px 0;" />
   <p><b>A beautiful, easy-to-use, and lightweight WebUI client for qBittorrent.</b></p>
